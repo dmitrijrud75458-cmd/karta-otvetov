@@ -119,8 +119,16 @@ textarea { resize: vertical; width: 100%; }
 }
 .refine { border-top: 1px solid #dce5df; padding-top: .85rem; }
 summary { font-size: .94rem; font-weight: 600; color: #135c4a; width: fit-content; max-width: 100%; }
-.refine-fields { display: grid; grid-template-columns: 1fr 1.2fr; gap: .8rem 1.25rem; margin-top: .8rem; }
+.refine-fields { display: grid; grid-template-columns: 1fr 1.4fr; align-items: start; gap: .8rem 1.25rem; margin-top: .8rem; }
 .refine-fields textarea { min-height: 4.2rem; }
+.query-input { display: grid; min-width: 0; gap: .75rem; }
+.query-preview { padding: .65rem .8rem; border: 1px solid var(--line); border-radius: 6px; background: #f7faf8; }
+#query-count { font-size: .94rem; font-weight: 600; }
+#query-items { margin: .35rem 0 0; padding-inline-start: 1.8rem; max-height: 12rem; overflow: auto; overflow-wrap: anywhere; }
+#more-queries { margin-top: .45rem; }
+#query-warning { margin-top: .45rem; font-size: .94rem; color: #704b15; white-space: pre-line; }
+.split-tools { margin-top: .5rem; display: flex; align-items: center; flex-wrap: wrap; gap: .45rem .75rem; }
+#queries[aria-invalid="true"] { border-color: #9b591e; }
 .actions { margin-top: .2rem; }
 #input-note { font-size: .94rem; color: var(--sub); overflow-wrap: anywhere; }
 .report-head { border-bottom: 1px solid #dce6e0; }
@@ -222,17 +230,37 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
         </div>
         <textarea id="source-text" rows="5" placeholder="Вставьте текст с заголовками или HTML-код страницы." spellcheck="false"></textarea>
       </div>
-      <details class="refine">
+      <details class="refine" open>
         <summary>Тема своей страницы и свои запросы</summary>
         <div class="refine-fields">
           <div class="field">
             <label for="target-topic">Тема своей страницы</label>
             <input type="text" id="target-topic" placeholder="Например, доставка тротуарной плитки">
           </div>
-          <div class="field">
-            <label for="queries">Какие запросы проверить</label>
-            <textarea id="queries" rows="2" placeholder="Сколько стоит доставка?; Сколько плитки входит в поддон?"></textarea>
-            <small>Разделяйте запросы знаком вопроса, точкой с запятой или переносом строки.</small>
+          <div class="query-input">
+            <div class="field">
+              <label for="query-mode">Формат своих запросов</label>
+              <span class="select-wrap"><select id="query-mode">
+                <option value="list" selected>Список — по одному на строке</option>
+                <option value="continuous">Сплошной текст — разделители ? и ;</option>
+              </select></span>
+            </div>
+            <div class="field">
+              <label for="queries">Какие запросы проверить</label>
+              <textarea id="queries" rows="3" aria-describedby="query-hint query-warning" placeholder="Сколько стоит доставка?&#10;Сколько плитки входит в поддон?"></textarea>
+              <small id="query-hint">Начинайте каждый запрос с новой строки. Также можно разделять запросы знаком вопроса или точкой с запятой.</small>
+            </div>
+            <div class="query-preview">
+              <p id="query-count" role="status" aria-live="polite">Своих запросов · 0</p>
+              <ol id="query-items" aria-label="Распознанные запросы" hidden></ol>
+              <button type="button" id="more-queries" class="btn" hidden>Показать ещё</button>
+              <p id="query-warning" role="status" aria-live="polite" hidden></p>
+              <div id="split-tools" class="split-tools" hidden>
+                <button type="button" id="suggest-query-split" class="btn" hidden>Предложить разбивку</button>
+                <button type="button" id="undo-query-split" class="btn" hidden>Вернуть исходный ввод</button>
+                <small id="split-hint" role="status" aria-live="polite" hidden>Проверьте границы предложенных запросов.</small>
+              </div>
+            </div>
           </div>
         </div>
       </details>
@@ -272,7 +300,30 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
   const clean = value => value.replace(/[\s\u00a0]+/gu, ' ').trim();
   const bullet = /^\s*(?:[-*+•▪‣]|\d{1,3}[.)])\s+/u;
   const question = /^(?:вопрос\s*[:.]\s*)?(?:как(?:ой|ая|ое|ие|им|ую|ова?)?|где|куда|откуда|сколько|когда|почему|зачем|чем|что|кто|кому|каков\p{L}*|можно ли|есть ли|нужно ли|за сколько|в ч[её]м|через сколько|с какого|на сколько|от чего|для чего|каких|какого)\s/iu;
-  const htmlTag = /<(?:!doctype\s+html\b|\/?(?:html|head|body|main|article|section|div|p|h[1-6]|ol|ul|li|dl|dt|dd|table|tr|td|th|details|summary|span|strong|b|br)(?:\s[^<>]*|\s*\/?)>)/iu;
+  const htmlTag = /<(?:!doctype\s+html\b|\/?(?:html|head|body|main|nav|header|footer|article|section|div|p|h[1-6]|ol|ul|li|dl|dt|dd|table|tr|td|th|details|summary|span|strong|a|b|br)(?:\s[^<>]*|\s*\/?)>)/iu;
+  const linkDefinition = /^\s{0,3}\[([^\]\n]+)\]:\s*\S+/u;
+  const onlyAddress = /^(?:https?:\/\/|www\.|mailto:|tel:|\/|#[\p{L}\d_-])[^\s<>]*$/iu;
+  const linkSeparators = /^[\s|/•·>›»→,;:_\-–—*]*$/u;
+  const breadcrumbs = /^(?:главная(?: страница)?|домой)\s*[>›»→|/]\s*\S/iu;
+  function markdownLinks(line, refs) {
+    // Match visible labels separately from destinations so numbers in URLs never become evidence.
+    const labels = [];
+    const pattern = /!?\[([^\[\]\n]*)\]\((?:<[^>\n]*>|(?:\\.|[^()\n\\]|\((?:\\.|[^()\n\\])*\))*)\)|!?\[([^\[\]\n]+)\](?:\[([^\[\]\n]*)\])?|<(https?:\/\/[^<>\s]+)>/giu;
+    const parts = [], outside = [];
+    let end = 0;
+    for (const match of line.matchAll(pattern)) {
+      let label = match[1] ?? match[4];
+      if (label === undefined) {
+        if (!refs.has((match[3] || match[2]).trim().toLowerCase())) continue;
+        label = match[2];
+      }
+      const gap = line.slice(end, match.index);
+      outside.push(gap); parts.push(gap, label); labels.push(label);
+      end = match.index + match[0].length;
+    }
+    parts.push(line.slice(end)); outside.push(line.slice(end));
+    return { text: parts.join(''), outside: outside.join(''), labels };
+  }
 
   function parse(input) {
     const source = String(input ?? '').replace(/^\uFEFF/u, '');
@@ -293,6 +344,18 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     }
     function finishOpenQuestion() {
       if (openQuestion) add('question', openQuestion);
+    }
+    function navigationOnly(value, outside, labels) {
+      const text = clean(value);
+      if (onlyAddress.test(text) || breadcrumbs.test(text)) return true;
+      if (!labels.length || !linkSeparators.test(outside)) return false;
+      const names = labels.map(clean).filter(Boolean);
+      if (names.every(name => onlyAddress.test(name) || /^(?:здесь|тут|главная|назад|впер[её]д|подробнее|читать далее|смотреть все|перейти|наверх|меню|каталог)$/iu.test(name))) return true;
+      const context = trail.at(-1)?.value || '';
+      if (context.endsWith('?') || /^(?:комплектация|перечень документов|необходимые документы|состав комплекта|варианты оплаты|способы оплаты|доступные материалы)(?:\s|[.:]|$)/iu.test(context)) return false;
+      // Entire linked statements can still be answers, including dimensions, payment and requirements.
+      const factual = /(?:\d\s*(?:₽|%|°|руб|мм|см|м²|м³|мкм|кг|бар|МПа|кВт|шт|дн[яей]|час|минут|месяц|лет)|(?:^|\s)(?:стоит|занимает|составляет|включает|содержит|требуется|изготовлен[аоы]?|изготавливаем|производим|принимаем|доставляем|работает|оплачивается|проводится|необходим[аоы]?|бесплатн[аоы])(?:\s|[.,;:!?]|$))/iu;
+      return !names.some(name => factual.test(name));
     }
     function add(kind, value, table) {
       const text = value.trim();
@@ -321,6 +384,11 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     }
     function plain() {
       const lines = source.replace(/\r\n?/gu, '\n').split('\n');
+      const refs = new Set();
+      for (const line of lines) {
+        const match = line.match(linkDefinition);
+        if (match) refs.add(match[1].trim().toLowerCase());
+      }
       let paragraph = [], list = [], tableRows = [], inFence = false;
       function flushParagraph() {
         if (paragraph.length) add('paragraph', clean(paragraph.join(' ')));
@@ -342,10 +410,25 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
       }
       function flush() { flushParagraph(); flushList(); flushTable(); }
       for (let i = 0; i < lines.length && !capped; i++) {
-        const line = lines[i].trim();
-        if (/^(?:```|~~~)/u.test(line)) { flush(); inFence = !inFence; continue; }
+        const raw = lines[i].trim();
+        if (/^(?:```|~~~)/u.test(raw)) { flush(); inFence = !inFence; continue; }
         if (inFence) continue;
+        if (linkDefinition.test(raw)) { flush(); continue; }
+        const linked = markdownLinks(raw, refs);
+        const line = linked.text.trim();
         if (!line || /^-{3,}$/u.test(line)) { flush(); continue; }
+        const isDataRow = line.includes('\t') || /^\|.*\|$/u.test(line);
+        const markedHeading = /^#{1,6}\s/u.test(raw);
+        const proseWrap = !bullet.test(raw) && paragraph.length && !/[.!?:;]$/u.test(paragraph.at(-1));
+        const nextContinues = !bullet.test(raw) && /^\p{Ll}/u.test(lines[i + 1]?.trim() || '');
+        const answerAfterQuestion = !bullet.test(raw) && line.endsWith('?') && linked.labels.length === 1 &&
+          /^(?!https?:|\[|[#>*+-]\s)\S/iu.test(lines[i + 1]?.trim() || '');
+        const value = line.replace(bullet, '');
+        if (!markedHeading && !isDataRow && (onlyAddress.test(value) || breadcrumbs.test(value) ||
+            (!proseWrap && !nextContinues && !answerAfterQuestion && navigationOnly(value, linked.outside.replace(bullet, ''), linked.labels)))) {
+          flushParagraph();
+          continue;
+        }
         const mark = line.match(/^(#{1,6})\s+(.+?)\s*#*$/u);
         if (mark) { flush(); heading(mark[1].length, mark[2]); continue; }
         if (line.includes('\t') || /^\|.*\|$/u.test(line) || /\s\|\s/u.test(line)) {
@@ -444,22 +527,41 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
         if (caption) finishOpenQuestion();
         trail.splice(0, trail.length, ...before);
       }
-      let buffer = [];
+      let buffer = [], outside = [], anchors = [];
       function flush() {
-        if (buffer.length) add('paragraph', clean(buffer.join('')));
-        buffer = [];
+        const value = clean(buffer.join(''));
+        if (value && !navigationOnly(value, outside.join(''), anchors)) add('paragraph', value);
+        buffer = []; outside = []; anchors = [];
       }
       function walk(node) {
         if (capped) return;
-        if (node.nodeType === 3) { buffer.push(node.nodeValue); return; }
+        if (node.nodeType === 3) { buffer.push(node.nodeValue); outside.push(node.nodeValue); return; }
         if (node.nodeType !== 1 && node.nodeType !== 11) return;
         const name = tag(node);
         if (/^h[1-6]$/u.test(name)) { flush(); heading(Number(name[1]), visible(node)); return; }
-        if (name === 'br') { buffer.push(' '); return; }
+        if (name === 'br') { buffer.push(' '); outside.push(' '); return; }
+        if (name === 'a' && node.hasAttribute('href')) {
+          const value = visible(node);
+          buffer.push(value); anchors.push(value);
+          return;
+        }
         if (name === 'table') { flush(); readTable(node); return; }
         if (name === 'ol' || name === 'ul') {
           flush();
-          const items = Array.from(node.children).filter(li => tag(li) === 'li').map(li => clean(visible(li))).filter(Boolean);
+          const items = [];
+          for (const li of node.children) {
+            if (tag(li) !== 'li') continue;
+            const value = clean(visible(li));
+            if (!value) continue;
+            const links = Array.from(li.querySelectorAll('a[href]'), visible);
+            let rest = value;
+            if (links.length) {
+              const copy = li.cloneNode(true);
+              copy.querySelectorAll('a[href]').forEach(a => a.remove());
+              rest = visible(copy);
+            }
+            if (!navigationOnly(value, rest, links)) items.push(value);
+          }
           add('list', items.join('\n'));
           return;
         }
@@ -814,11 +916,223 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
         }
       }
       for (const query of unresolved) questions.push({query,chunkId:chunk.id});
-      if (!useful && (unresolved.size || substantive || !hasFluff)) review.push({chunkId:chunk.id,reason:unresolved.size?'Для вопроса не найдено прямое подтверждение.':'Точный запрос по этому фрагменту требует проверки.'});
+      if (!useful && (unresolved.size || substantive || !hasFluff)) review.push({chunkId:chunk.id,openQuestion:unresolved.size>0,reason:unresolved.size?'Для вопроса не найдено прямое подтверждение.':'Точный запрос по этому фрагменту требует проверки.'});
     }
     return {answers,fluff,review,questions};
   }
   globalThis.CompetitorAnalyzer={analyze,keysForQuery,fieldKey,fieldTerms};
+})();
+
+</script>
+<script>
+(() => {
+  'use strict';
+  const norm = text => String(text || '').toLowerCase().replace(/ё/g,'е').replace(/[‑−–]/gu,'-');
+  const lexical = text => norm(text).match(/\d+(?:[.,]\d+)?|[a-zа-я]+/gu) || [];
+  const service = [
+    {key:'make', name:/изготов|производств|производит|производим|вытачив|выточ|выпуск|точени/iu, verb:/(?:изготавл|изготовл|вытачива)[а-я]*(?:ем|ют|ет|ются|ется)|изготовим|изготовят|производ(?:им|ит|ят|ится|ятся)|выпуска(?:ем|ет|ют|ется|ются)|точим|точат|выточим|произведем/iu},
+    {key:'repair',name:/ремонт|отремонт|восстановлени/iu,verb:/ремонтиру(?:ем|ет|ют|ется|ются)|отремонтиру(?:ем|ет|ют)|восстанавлива(?:ем|ет|ют|ются)/iu},
+    {key:'install',name:/монтаж|(?:^|\s)установк|установить/iu,verb:/монтиру(?:ем|ет|ют|ется|ются)|устанавлива(?:ем|ет|ют|ется|ются)|установим/iu},
+    {key:'machine',name:/обработк|обрабатыва|фрезерован|фрезерн|токарн/iu,verb:/обрабатыва(?:ем|ет|ют|ется|ются)|фрезеру(?:ем|ет|ют)|обточим|растачива(?:ем|ет|ют)/iu},
+    {key:'design',name:/проектиров|проектиру/iu,verb:/проектиру(?:ем|ет|ют|ется|ются)|разрабатыва(?:ем|ет|ют)/iu}
+  ];
+  const art = [
+    [/^втул(?:ок|к|оч)/u,'втулка'],[/^бронз/u,'бронза'],[/^латун/u,'латунь'],[/^алюмини/u,'алюминий'],[/^стал(?:ь|и|ью|ьн)/u,'сталь'],
+    [/^металл/u,'металл'],[/^мед(?:ь|н|и|ью)/u,'медь'],[/^чугун/u,'чугун'],[/^шестер(?:н|ен)/u,'шестерня'],
+    [/^подшипник/u,'подшипник'],[/^кол(?:ьц|ец)/u,'кольцо'],[/^вал(?:ы|ов|а|у|ом|е)?$/u,'вал'],
+    [/^москв/u,'москва'],[/^казан/u,'казань'],[/^тул(?:у|а|е|ы|ой)$/u,'тула'],[/^рисунк/u,'рисунок'],[/^чертеж/u,'чертеж'],
+    [/^детал(?:ь|и|ей|ям|я)/u,'деталь'],[/^насос/u,'насос'],[/^насад(?:к|ок)/u,'насадка'],[/^кабел/u,'кабель'],
+    [/^запчаст/u,'запчасть'],[/^свар(?:к|очн)/u,'сварка'],[/^чпу$/u,'чпу'],[/^дерев(?:о|ян|а|у)/u,'дерево'],
+    [/^парти/u,'партия'],[/^сери(?:й|и|я|ю)/u,'серия'],[/^нержав/u,'нержавеющая'],[/^нестандарт/u,'нестандартный'],[/^размер/u,'размер']
+  ];
+  function token(word) {
+    for(const [r,name] of art) if(r.test(word)) return name;
+    return word.length<4?word:word.replace(/(?:иями|ьями|ями|ами|ого|его|ему|ому|ыми|ими|ая|ое|ые|ой|ый|ых|их|ей|ую|ах|ам|ом|ов|ев|ям|ия|ие|а|у|е|ы|и|я|ь)$/u,'');
+  }
+  const stop = new Set(('а и для на над по под с со из в во у к от до за или что как какова каковы какой какого какие каких каким какую сколько можно ли где зачем нужно надо необходимо нужны требуется требуются прислать отправить предоставить отправлять передать подать показать выслать какие требуется какие чтобы уточнить узнать получить посчитать рассчитать расчет расчета расчёта расчёта заказа заказывать заказать заказ цена стоимость расценки стоит стоят делают сделать изготовить услуги услуга услуги работу работ работы заказу предлагают для меня от какой точно').split(/\s+/u));
+  const amountIntent = /(?:цен[ауы]|стоимост|сколько\s+сто[ия]т|тариф|расценк)/iu;
+  const calcIntent = /расч[её]т|рассчит|посчит|смет[ауы]/iu;
+  const inputIntent = /(?:что|какие|какой|какую|список|перечень|данн[а-я]*|документ[а-я]*)[\s\S]{0,100}(?:прислать|отправить|подготовить|предоставить|нужн|необходим|требу|для\s+(?:расч|смет))|(?:что\s+нужно|что\s+требуется)/iu;
+  const requirements = /(?:пришлите|отправьте|приложите|предоставьте|укажите|передайте|вышлите|принимаем|нуж(?:ны|ен|на|но)|достаточно|потребу[а-я]*|необходим[а-я]*|требуется|понадоб[а-я]*|(?:следует|нужно)\s+прислать|присыла[а-я]*)/iu;
+  const item = /чертеж|эскиз|габарит|модел[ьи]|марку\s+материала|материал|количеств|парти[июя]|тираж|размер|допуск|техническ[а-я]*\s+задани|спецификаци|pdf|step|dxf|dwg/iu;
+  const terms = text => lexical(text).map(token);
+  const neg = /(?:^|[^а-я])(?:не|ни)\s+(?:изготавл|изготов|производ|выпуск|принима|занима|работа|предостав|выполня|осуществ|ремонт|устанав|монтиру|обрабатыв|предусмотр|предлага|поставля|предоставл|требу|достав|принима|проекти|оказыва|относи|подходит|включа|понадоб|нуж|явля|можем|делаем)|не (?:в|из|для|по)\s|не\s+можно|невозмож|неизвест|не указан|не определ|недоступ|временно приостанов|(?:пока|больше|производства)\s+нет|только планиру|планируем|планируется|хотим начать|не оказыва|не делаем/iu;
+  const advert = /(?:мы|здесь)\s+расскажем|(?:в (?:этой )?статье|читайте далее|ищем (?:подрядчика|производителя)|ищу (?:подрядчика|изготовителя)|стоит ли|советуем заказать|представим, что|например,? компания)/iu;
+  const navigation = /^(?:подробнее|читать|перейти|услуги|портфолио|каталог)(?:\s|[»:|])/iu;
+  const knownObjects = new Set(['втулка','шестерня','вал','кольцо','подшипник','насос','насадка','кабель','запчасть']);
+  const metals = new Set(['медь','сталь','бронза','алюминий','латунь','чугун']);
+  const constr = /чертеж[а-я]*|эскиз[а-я]*|образц[а-я]*|образец/iu;
+  const madeToOrder = /на заказ|под заказ|по заказ[уа]|принима[а-я]*\s+заказ[а-я]*|индивидуальн[а-я]*\s+(?:заказ|чертеж|(?:техническ[а-я]*\s+)?задани|проект)|по (?:ваш[а-я]*\s+|индивидуальн[а-я]*\s+)?(?:чертеж|размер|образц)[а-я]*\s+(?:заказчика|клиента)|по ваш[а-я]* (?:чертеж|эскиз|размер|образ)|на основании заказа/iu;
+  const turning = /токарн|выточ|вытач|(?:^|\s)точим|обтачива|точение/iu;
+  const customer = /заказчик|клиент[а-я]*|ваш[а-я]*\s+(?:чертеж|эскиз|образ|размер)|присланн[а-я]* (?:чертеж|эскиз)|вы\s+(?:присылаете|предоставляете)/iu;
+  const money = /(?:\d[\d\s.,]*(?:тыс\.?\s*)?(?:руб|₽|евро|доллар|eur|usd|р\.(?=\s|$))|[₽€$]\s*\d|бесплатно|без\s+оплаты)/iu;
+  const otherCharge = /достав|отгруз|курьер|скидк|экономи|штраф|аванс|предоплат|задаток|стоимость материал|сбор за|выезд|аренд/iu;
+  const shop = /цех|производственн[а-я]*\s+(?:площадк|участ|комплекс)|(?:наше\s+)?производство\s+(?:находится|расположено|в\s)|мастерск/iu;
+  function typeOf(query) {
+    const action=service.find(r=>r.name.test(query));
+    const input=calcIntent.test(query) && inputIntent.test(query);
+    const amount=amountIntent.test(query) && !input;
+    return {action,input,amount};
+  }
+  function handles(query) {
+    const q=norm(query);
+    const {action,input}=typeOf(q);
+    if(input) return true;
+    if(!action) return false;
+    if(/из (?:чего|како[йг][а-я]*\s+(?:материал|металл))|из каких материал|како[йв][а-я]* материал|состав (?:изделия|материала)|как[а-я]*\s+(?:рассчит|расчет|определ|формир|счита|складыва)|от чего зависит|порядок расчета|формула/iu.test(q)) return false;
+    // A product property remains in the attribute resolver.
+    return !/ширин|толщин|диаметр|высот|длин[ауы]|срок|масса изделия|гаранти|артикул|вес(?:ит|а|\s)|грузоподъем|способ оплат|как(?:ую|ой)\s+температур|сравни|отлич|как\s+(?:происходит|изготовить|сделать)|что такое/iu.test(q);
+  }
+  const localPredicate=(s,action)=> Boolean(action && (action.verb.test(s) ||
+    action.name.test(s) && /(?:выполня(?:ем|ет|ют|ется)|осуществля(?:ем|ет|ют|ется)|принима(?:ем|ет)\s+заказы|предлага(?:ем|ет)\s+услуг|оказыва(?:ем|ет)\s+услуг|занима(?:емся|ется)|специализиру(?:емся|ется)|предоставля(?:ем|ет)\s+услуг)/iu.test(s)));
+  const resolveHeader = path => [...path].reverse().find(h=>h && !h.includes('?') && !/^(?:описание|услуги|прайс|цены|стоимость|этапы|примеры|контакты|подробнее|характеристики|вопросы|каталог|главная|условия заказа)(?:[.:!\s]|$)/iu.test(h)) || '';
+  function splitSentences(text) {
+    const pieces=[];
+    for(const m of text.matchAll(/[^!?…;\n]+[!?…;]?/gu)) {
+      for(const part of m[0].split(/(?<=\.)\s+(?=[А-ЯЁA-Z\d])/u)) {
+        for(const clause of part.split(/\s*(?:,|—)\s+(?:но|однако|а\s+(?!(?:также|еще)))\s*/iu)) {
+          const s=clause.trim();
+          if(s.length>=2 && s.length<=1600) pieces.push(s);
+        }
+      }
+    }
+    return pieces;
+  }
+  function prepare(page) {
+    const candidates=[];
+    const chunksByScope=new Map();
+    for(const [position,chunk] of (page.chunks || []).entries()) {
+      if(chunk.kind==='question') continue;
+      const heading=chunk.heading || '', title=page.title || '';
+      const ctx=resolveHeader(chunk.path?.length?chunk.path:[title,heading].filter(Boolean));
+      const section=(chunk.path||[]).join('\u001f');
+      const siblings=chunksByScope.get(section) || [];
+      if(!chunksByScope.has(section)) chunksByScope.set(section,siblings);
+      const add=(quote,pricedService=false)=>{
+        const fact={chunkId:chunk.id,quote,pricedService,raw:norm(quote),ctx:norm(ctx),originalHeading:ctx,heading:norm(heading),tokens:new Set(terms(quote)),headerTokens:new Set(terms(ctx)),position};
+        candidates.push(fact); siblings.push(fact);
+      };
+      if(chunk.table) {
+        const {headers,cells}=chunk.table;
+        const numericPrice=/^(?:от\s+|до\s+)?\d[\d\s.,]*$/u.test(cells[1] || '') && /₽|руб|евро|usd/iu.test(headers[1] || '');
+        if(headers.length===2 && /^(?:услуг[аи]|работ[аы]|наименование(?: услуги| работ[ы])?|вид работ|операция)$/iu.test(headers[0]) && amountIntent.test(headers[1]) && (money.test(cells[1] || '') || numericPrice) && service.some(r=>r.name.test(cells[0] || '')) && !neg.test(cells.join(' ')) && !otherCharge.test(cells[0] || '')) {
+          const line=cells.join('\t');
+          if(chunk.text.includes(line)) add(line,true);
+        }
+        continue;
+      }
+      const chunks=splitSentences(chunk.text || '');
+      for(const quote of chunks) {
+        if(/[?]/u.test(quote) || neg.test(quote) || advert.test(quote) || navigation.test(quote) || /кроме|за исключением|не использу|не работ|без уч[её]та|если бы|гипотетич/iu.test(quote)) continue;
+        add(quote);
+      }
+      // Only a short, unambiguous continuation can inherit the service assertion.
+      for(let i=1;i<chunks.length;i++) {
+        const first=chunks[i-1], second=chunks[i];
+        if(!service.some(r=>localPredicate(first,r)) || !/^(?:работаем с|из материалов|для них|для этих|их |эти [а-я]+ |изготавливаем их|производство находится|наш цех|стоимость (?:такой|этой|одной)|для расч[её]та|по вашему запросу)/iu.test(second)) continue;
+        const from=chunk.text.indexOf(first), to=chunk.text.indexOf(second,from+first.length);
+        if(from<0 || to<0 || to-from>1200) continue;
+        const quote=chunk.text.slice(from,to+second.length);
+        if(neg.test(quote)||advert.test(quote)||quote.includes('?')) continue;
+        add(quote);
+      }
+    }
+    const additions=[];
+    for(const siblings of chunksByScope.values()) {
+      if(!siblings[0]?.ctx || !service.some(r=>r.name.test(siblings[0].ctx))) continue;
+      for(let i=0;i<siblings.length;i++) {
+        const base=siblings[i], action=service.find(r=>localPredicate(base.raw,r));
+        if(!action) continue;
+        for(let j=Math.max(0,i-4);j<Math.min(i+5,siblings.length);j++) {
+          const other=siblings[j];
+          if(base.chunkId===other.chunkId || Math.abs(base.position-other.position)>2 || money.test(other.raw) || amountIntent.test(other.raw)) continue;
+          if(!/^(?:мы\s+)?(?:наш[а-я]* цех|наш[а-я]* производств|цех\s+(?:находится|расположен)|производство\s+(?:находится|расположено|ведется)|работаем по|принимаем заказы|работаем с (?:бронз|алюмини|латун|мед|нержав|чертеж|эскиз)|детали\s+(?:точим|изготавливаем)\s+по|материал втулок)/iu.test(other.raw)) continue;
+          const subjects=[...other.tokens].filter(t=>knownObjects.has(t));
+          if(subjects.some(t=>!base.tokens.has(t))) continue;
+          const raw=base.raw+' '+other.raw;
+          additions.push({...base,raw,tokens:new Set([...base.tokens,...other.tokens]),pieces:[base,other]});
+        }
+      }
+    }
+    for(const record of additions) candidates.push(record);
+    return candidates;
+  }
+  const cityMarker = /(?:^|\s)(?:в|во|по|до)\s+([А-ЯЁ][а-яё]+(?:[- ][А-ЯЁ][а-яё]+)?)/u;
+  function location(q) {
+    const present=q.match(cityMarker)?.[1] || norm(q).match(/(?:^|\s)(?:в|во|по|до)\s+(москв[аеуы]|ту[л][аеуы]|казан[ьи]|санкт-петербург[аеу]?|екатеринбург[еау]?)(?=[\s?!.,]|$)/u)?.[1];
+    return present?terms(present):[];
+  }
+  function match(prepared,query) {
+    if(!handles(query)) return [];
+    const q=norm(query), {action,input,amount}=typeOf(q);
+    // An unknown numerical condition cannot be inferred from another number on the page.
+    if (/\d/u.test(q) || /(?:срочно|круглосуточно|самый дешевый|дешевле|круглосуточный|любого размера|лучши[йе])/iu.test(q)) return [];
+    const city=location(query), needsDrawing=constr.test(q), toOrder=madeToOrder.test(q), needsCustomer=customer.test(q);
+    const requested = lexical(q).filter(w=>!stop.has(w) && !service.some(r=>r.name.test(w)) && !amountIntent.test(w) && !calcIntent.test(w) &&
+      !/^(?:заказчик|клиент|индивидуальн|присыл|прислат|предостав|необходим|чертеж|эскиз|образц|образец|отправ|рассчитать|расчет|выслать|передать)/u.test(w)).map(token).filter(w=>!city.includes(w));
+    const factualObjects=requested.filter(t=>knownObjects.has(t));
+    const material=requested.filter(t=>metals.has(t)||t==='металл');
+    const out=[];
+    for(const c of prepared) {
+      const {raw,ctx,heading,tokens,headerTokens}=c;
+      const explicitService=localPredicate(raw,action) || (c.pricedService && action?.name.test(raw));
+      const anchoredHeader=action && action.name.test(ctx) && !neg.test(ctx) && !advert.test(ctx);
+      if(neg.test(ctx)) continue;
+      const cost=(c.pricedService || money.test(raw)) && !otherCharge.test(raw);
+      const serviceContext=explicitService || (anchoredHeader && (
+        amount && cost || input || city.length && shop.test(raw) && /находит|располож|ведется|работает/iu.test(raw) || /(?:принимаем заказы|работаем с|обрабатываем на|по чертеж[а-я]*\s+(?:клиента|заказчика)\s+(?:делаем|точим|выполняем))/iu.test(raw)));
+      if(action && !serviceContext && !(amount && cost && action.name.test(raw))) continue;
+      const cObjects=[...tokens].filter(t=>knownObjects.has(t));
+      if(factualObjects.length && cObjects.length && !factualObjects.every(t=>cObjects.includes(t))) continue;
+      if(material.length && cObjects.some(obj=>!factualObjects.includes(obj)) && factualObjects.length) continue;
+      if(turning.test(q) && !turning.test(raw) && !(anchoredHeader && turning.test(ctx) && explicitService)) continue;
+      if(c.pieces && (amount||input)) continue;
+      if(requested.some(t=>{
+        if(t==='металл') return ![...tokens].some(w=>w==='металл'||metals.has(w)) && !(anchoredHeader && [...headerTokens].some(w=>w==='металл'||metals.has(w)));
+        return !tokens.has(t) && !(anchoredHeader && headerTokens.has(t));
+      })) continue;
+      if(amount && !cost) continue;
+      if(input && !(item.test(raw) && requirements.test(raw) && (calcIntent.test(raw) || calcIntent.test(heading)) && !/для (?:договора|доставки|регистрации|оплаты|трудоустройства)/iu.test(raw))) continue;
+      if(needsDrawing) {
+        const requestedDrawing=q.match(constr)?.[0] || '';
+        const drawingStem=requestedDrawing.startsWith('чертеж')?'чертеж':requestedDrawing.startsWith('эскиз')?'эскиз':'образ';
+        if(!raw.includes(drawingStem) && !(anchoredHeader && ctx.includes(drawingStem) && (explicitService || amount && cost))) continue;
+      }
+      if(needsCustomer && !customer.test(raw) && !(anchoredHeader && customer.test(ctx) && explicitService)) continue;
+      if(toOrder && !madeToOrder.test(raw) && !(anchoredHeader && madeToOrder.test(ctx) && explicitService)) continue;
+      if(city.length) {
+        if(!city.every(t=>tokens.has(t)) || /достав|отправ|офис|склад|пункт выдачи|выставк|(?:для|у|наш)\s+(?:клиент|заказчик|компани|предприяти)|заказчик из/iu.test(raw)) continue;
+        if(!explicitService && !shop.test(raw) && !(amount && cost && action && action.name.test(raw))) continue;
+      }
+      if(c.pieces && out.some(e=>e.chunkId===c.chunkId && e.quote===c.quote)) continue;
+      for(const source of c.pieces || [c]) if(!out.some(e=>e.chunkId===source.chunkId && source.quote.includes(e.quote))) out.push({chunkId:source.chunkId,quote:source.quote});
+    }
+    return out;
+  }
+  function discover(prepared) {
+    const out=new Map();
+    const infinitive={make:'Изготовить',repair:'Отремонтировать',install:'Установить',machine:'Обработать',design:'Спроектировать'};
+    for(const c of prepared) {
+      const queries=[];
+      const header=c.originalHeading;
+      if(header && header.length<=120 && service.some(r=>r.name.test(header))) queries.push(header);
+      if(!c.pieces) {
+        if(c.pricedService) queries.push(c.quote.split('\t')[0]);
+        const action=service.find(r=>r.verb.test(c.raw));
+        if(action) {
+          const m=c.quote.match(action.verb);
+          const tail=c.quote.slice(m.index+m[0].length).split(/[,;:.!?]/u)[0].trim();
+          if(tail && !/^(?:их|на|в|эти|это|только|для|от|по|с|из|до)(?:\s|$)/iu.test(tail) && tail.length<=105 && lexical(tail).some(w=>w.length>=4)) queries.push(infinitive[action.key]+' '+tail);
+        }
+        if(requirements.test(c.raw) && item.test(c.raw) && calcIntent.test(c.raw+' '+c.heading)) queries.push('Что прислать для расчёта?');
+      }
+      for(const query of queries) {
+        if(!out.has(norm(query)) && match([c],query).length) out.set(norm(query),query);
+      }
+    }
+    return [...out.values()];
+  }
+  globalThis.CompetitorServices={prepare,match,handles,discover};
 })();
 
 </script>
@@ -931,13 +1245,59 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     }
     return found;
   }
-  function queriesFromInput(text) {
-    const list=[];
-    for (const hit of String(text||'').matchAll(/[^?;]+(?:\?|;|$)/gu)) {
-      const q=hit[0].replace(/;$/u,'').replace(/\s+/gu,' ').trim();
-      if (q && plainKey(q)) list.push(q);
+  function looksLikeJoinedQueries(query) {
+    const words = norm(query).match(/[\p{L}\p{N}]+/gu) || [];
+    if (words.length < 14) return false;
+    const counts = new Map();
+    for (let i = 0; i + 1 < words.length; i++) {
+      if (words[i].length < 3 || words[i+1].length < 3) continue;
+      const pair = words[i] + ' ' + words[i+1];
+      counts.set(pair, (counts.get(pair) || 0) + 1);
     }
-    return list;
+    return [...counts.values()].some(count => count >= 3);
+  }
+  function suggestQueryBoundaries(query) {
+    // Suggestions are shown for review. Only user-defined delimiters are authoritative.
+    const words = [...query.matchAll(/[\p{L}\p{N}-]+/gu)];
+    const head = norm(words[0]?.[0]).replace(/(?:ия|ие|ию|ии|ы|а|у)$/u,'');
+    if (head.length < 4) return [query];
+    const anchors = words.flatMap((word,i) => norm(word[0]).startsWith(head) ? [i] : []);
+    if (anchors.length < 3) return [query];
+    const starts = new Set([0]);
+    for (const i of anchors.slice(1)) {
+      const previous = norm(words[i-1][0]);
+      const prefix = /(?:ая|ое|ый|ые|ий)$/u.test(previous) || /^(?:цена|цены|стоимость|сроки|стоимостью|заказать|купить)$/u.test(previous);
+      starts.add(prefix && i>1 ? i-1 : i);
+    }
+    for (let i=2;i<words.length;i++) {
+      const text=words[i][0];
+      if (/^(?:Что|Как|Когда|Где|Сколько|Какие|Какой|Нужен|Можно)$/u.test(text)) starts.add(i);
+      if (/(?:ать|ить|ять|еть|чь|ыть)(?:ся)?$/iu.test(text) && !/^(?:чтобы|что|когда|где|как|сколько|можно|будет|нужно|нельзя|хочу)$/iu.test(words[i-1][0]) && !starts.has(i+1)) starts.add(i);
+    }
+    const offsets=[...starts].sort((a,b)=>a-b).map(i=>words[i].index);
+    return offsets.map((start,i)=>query.slice(start,offsets[i+1]??query.length).trim());
+  }
+  function parseQueryInput(text, mode = 'list') {
+    const lines = String(text ?? '').replace(/\r\n?|\u2028|\u2029/gu,'\n').split('\n');
+    const unlisted = lines.map(line=>line.replace(/^\s*(?:[-–—*•▪◦]|\d{1,4}[.)])\s+/u,''));
+    const input = unlisted.join(mode === 'continuous' ? ' ' : ';')
+      .replace(/[？]/gu,'?').replace(/[；]/gu,';').replace(/\s[•▪◦]\s+/gu,';');
+    const seen = new Set(), queries = [];
+    for (const hit of input.matchAll(/[^?;]+(?:\?|;|$)/gu)) {
+      const query = hit[0].replace(/;$/u,'').replace(/\s+/gu,' ').trim();
+      const key = plainKey(query);
+      if (!key || seen.has(key)) continue;
+      queries.push(query);
+      seen.add(key);
+    }
+    const suspect = queries.find(looksLikeJoinedQueries);
+    if (!suspect) return {queries,warnings:[],blocked:false};
+    const blocked = mode !== 'continuous';
+    const beginning = suspect.slice(0,70).trimEnd() + (suspect.length > 70 ? '…' : '');
+    const advice = blocked ? 'Разделите фразы клавишей Enter или знаком «;». Для одного длинного запроса выберите режим сплошного текста.' : 'Если это список, разделите формулировки знаком «;».';
+    const suggested=blocked ? queries.flatMap(q=>looksLikeJoinedQueries(q)?suggestQueryBoundaries(q):[q]) : queries;
+    const suggestedText=suggested.length>queries.length ? suggested.join('\n') : '';
+    return {queries, warnings:['Уточните границы запроса «' + beginning + '». ' + advice], blocked, suggestedText};
   }
   function prepare(page,index) {
     const analysis=CompetitorAnalyzer.analyze(page);
@@ -968,9 +1328,20 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
       if (!byQuery.has(item.exact)) byQuery.set(item.exact,[]);
       byQuery.get(item.exact).push(item);
     }
-    return {facts,byQuery,byKey,analysis};
+    return {facts,byQuery,byKey,analysis,chunks,services:CompetitorServices.prepare(page),verifiedServiceChunks:new Set()};
   }
   function resolve(query,page,entry,index) {
+    if (entry.service) {
+      const evidence=[];
+      for (const hit of CompetitorServices.match(page.services,query)) {
+        const chunk=page.chunks.get(hit.chunkId);
+        if (!chunk || !hit.quote || !chunk.text.includes(hit.quote)) continue;
+        const score=index.cosine(entry.vector,index.vector(terms([...chunk.path,hit.quote].join(' '))));
+        evidence.push({chunkId:hit.chunkId,quote:hit.quote,score});
+        page.verifiedServiceChunks.add(hit.chunkId);
+      }
+      return {status:evidence.length?'full':'missing',evidence,note:''};
+    }
     const required=entry.keys;
     const needs=entry.scope;
     const exact=plainKey(query);
@@ -1001,7 +1372,9 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     const note=status==='partial'?'Подтверждено: '+met.map(k=>labels[k]||k).join(', ')+'. Требует подтверждения: '+required.filter(k=>!met.includes(k)).map(k=>labels[k]||k).join(', ')+'.':'';
     return {status,evidence,note};
   }
-  function run(sources,custom,topic='') {
+  function run(sources,custom,topic='',mode='list') {
+    const customInput = parseQueryInput(custom,mode);
+    if (customInput.blocked) throw new Error(customInput.warnings[0]);
     const pages=sources.filter(s=>s.text?.trim()).map(s=>{
       const parsed=CompetitorParser.parse(s.text);
       return {...parsed,id:s.id,name:s.name?.trim() || parsed.title || 'Страница',url:s.url||''};
@@ -1025,27 +1398,34 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
       }
       all.get(k).origins.add(origin);
     }
-    for (const q of queriesFromInput(custom)) remember(q,'Свой запрос');
+    for (const q of customInput.queries) remember(q,'Свой запрос');
     for (const [key,q] of Object.entries(genericProperties)) {
       if (prepared.filter(p=>p.byKey.has(key)).length>=2) remember(q,'Для сравнения страниц',[key]);
     }
     const fluff=[],review=[];
     prepared.forEach((p,i)=>{
       for (const q of p.analysis.questions||[]) remember(q.query,'Вопрос со страницы');
+      for (const q of CompetitorServices.discover(p.services)) remember(q,'По содержанию');
       for (const fact of p.facts) {
         const keys=fact.kind==='question' ? queryKeys(fact.query) : [fact.key];
         remember(fact.query,fact.kind==='question'?'Вопрос со страницы':'По содержанию',keys);
       }
       for (const f of p.analysis.fluff) fluff.push({...f,pageId:pages[i].id});
-      for (const f of p.analysis.review) review.push({...f,pageId:pages[i].id});
     });
     const records=[...all.values()].map(e=>{
-      const entry={...e,codes:productCodes(e.query),scope:scopes(e.query,e.keys),vector:index.vector(terms(e.query))};
+      const service=e.keys.every(k=>['question','section','method','documents','price'].includes(k)) && CompetitorServices.handles(e.query);
+      const entry={...e,service,codes:productCodes(e.query),scope:scopes(e.query,e.keys),vector:index.vector(terms(e.query))};
       return {query:e.query,origin:[...e.origins].join(' · '),results:prepared.map((p,i)=>({pageId:pages[i].id,...resolve(e.query,p,entry,index)}))};
+    });
+    prepared.forEach((p,i)=>{
+      for (const f of p.analysis.review) {
+        if (!f.openQuestion && p.verifiedServiceChunks.has(f.chunkId)) continue;
+        review.push({...f,pageId:pages[i].id});
+      }
     });
     return {pages,records,fluff,review,topic};
   }
-  globalThis.AnswerMap={run};
+  globalThis.AnswerMap={run,parseQueryInput};
 })();
 
 </script>
@@ -1077,6 +1457,10 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
   let activeView = 'answers';
   let limit = batchSize;
   let revision = 0;
+  let analyzing = false;
+  let queryPreview = {queries: [], warnings: [], blocked: false};
+  let beforeSuggestedSplit = null;
+  let previewLimit = 12;
   const current = () => sources.find(source => source.id === currentId);
   const sourceLabel = source => source.name.trim() || 'Страница ' + (sources.indexOf(source) + 1);
   const viewButtons = Array.from(document.querySelectorAll('button[data-view]'));
@@ -1134,7 +1518,63 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
       if (field === 'name') renderSourceTabs();
     };
   }
-  byId('queries').oninput = invalidate;
+  function renderQueryList() {
+    const list = byId('query-items');
+    const {queries} = queryPreview;
+    list.replaceChildren(...queries.slice(0, previewLimit).map(query => el('li', '', query)));
+    list.hidden = queries.length === 0;
+    const more = byId('more-queries');
+    more.hidden = queries.length <= previewLimit;
+    if (!more.hidden) more.textContent = 'Показать ещё ' + Math.min(50, queries.length - previewLimit);
+  }
+  function refreshQueryPreview() {
+    const mode = byId('query-mode').value;
+    queryPreview = globalThis.AnswerMap.parseQueryInput(byId('queries').value, mode);
+    const {queries, warnings, blocked} = queryPreview;
+    byId('query-count').textContent = (blocked ? 'Фрагментов для проверки · ' : 'Своих запросов · ') + queries.length;
+    byId('query-warning').textContent = warnings.join('\n');
+    byId('query-warning').hidden = !warnings.length;
+    const canSuggest = blocked && Boolean(queryPreview.suggestedText) && !beforeSuggestedSplit;
+    byId('split-tools').hidden = !canSuggest && !beforeSuggestedSplit;
+    byId('suggest-query-split').hidden = !canSuggest;
+    byId('undo-query-split').hidden = !beforeSuggestedSplit;
+    byId('split-hint').hidden = !beforeSuggestedSplit;
+    byId('queries').setAttribute('aria-invalid', String(blocked));
+    byId('analyze').disabled = analyzing || blocked;
+    byId('query-hint').textContent = mode === 'continuous'
+      ? 'Разделяйте запросы знаком вопроса или точкой с запятой. Строки внутри одного запроса будут соединены пробелом.'
+      : 'Начинайте каждый запрос с новой строки. Также можно разделять запросы знаком вопроса или точкой с запятой.';
+    previewLimit = 12;
+    renderQueryList();
+  }
+  const updateQueries = () => {
+    beforeSuggestedSplit = null;
+    invalidate();
+    refreshQueryPreview();
+  };
+  byId('queries').oninput = updateQueries;
+  byId('query-mode').onchange = updateQueries;
+  byId('suggest-query-split').onclick = () => {
+    if (!queryPreview.blocked || !queryPreview.suggestedText) return;
+    const field = byId('queries');
+    beforeSuggestedSplit = {text: field.value, mode: byId('query-mode').value};
+    field.value = queryPreview.suggestedText;
+    byId('query-mode').value = 'list';
+    invalidate();
+    refreshQueryPreview();
+    field.focus();
+  };
+  byId('undo-query-split').onclick = () => {
+    if (!beforeSuggestedSplit) return;
+    byId('queries').value = beforeSuggestedSplit.text;
+    byId('query-mode').value = beforeSuggestedSplit.mode;
+    updateQueries();
+    byId('queries').focus();
+  };
+  byId('more-queries').onclick = () => {
+    previewLimit += 50;
+    renderQueryList();
+  };
   byId('target-topic').oninput = invalidate;
   byId('add-source').onclick = () => {
     const source = newSource();
@@ -1210,6 +1650,9 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     currentId = sources[0].id;
     byId('target-topic').value = 'Кабельный лоток ЛП-100 и его доставка';
     byId('queries').value = 'Какая ширина и высота лотка ЛП-100? Сколько стоит доставка в Москву? Сколько стоит доставка в Тулу?';
+    byId('query-mode').value = 'list';
+    beforeSuggestedSplit = null;
+    refreshQueryPreview();
     showSource();
     note('Загружены две учебные страницы. Для сравнения нажмите «Разобрать страницы».');
   };
@@ -1330,6 +1773,10 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     }
   }
 
+  function queryCounts(data) {
+    const custom = data.records.filter(record => record.origin.includes('Свой запрос')).length;
+    return 'Запросов в отчёте · ' + data.records.length + '   /   Из них своих · ' + custom;
+  }
   function present(parsed) {
     report = parsed;
     pageIndex = new Map(report.pages.map(page => [page.id, page]));
@@ -1338,7 +1785,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     filter.replaceChildren(new Option('Все страницы', ''));
     for (const page of report.pages) filter.add(new Option(page.name, page.id));
     const count = report.pages.reduce((sum, page) => sum + page.chunks.length, 0);
-    const summary = ['Страниц · ' + report.pages.length, 'Чанков · ' + count, 'Запросов · ' + report.records.length];
+    const summary = ['Страниц · ' + report.pages.length, 'Чанков · ' + count, queryCounts(report)];
     if (report.topic) summary.push('Тема своей страницы · ' + report.topic);
     byId('report-summary').textContent = summary.join('   /   ');
     const warnings = report.pages.flatMap(page => (page.warnings || []).map(warning => page.name + ' — ' + warning));
@@ -1352,6 +1799,13 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     byId('report-heading').focus();
   }
   byId('analyze').onclick = async () => {
+    if (analyzing) return;
+    refreshQueryPreview();
+    if (queryPreview.blocked) {
+      note('Проверьте разделение своих запросов.');
+      byId('queries').focus();
+      return;
+    }
     const entered = sources.filter(source => source.text.trim());
     if (!entered.length) {
       note('Вставьте текст или HTML хотя бы одной страницы.');
@@ -1361,18 +1815,21 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     const snapshot = entered.map(source => ({...source, name: sourceLabel(source), url: source.url.trim()}));
     const token = revision;
     const custom = byId('queries').value;
+    const mode = byId('query-mode').value;
     const topic = byId('target-topic').value.trim();
+    analyzing = true;
     byId('analyze').disabled = true;
     note('Разбираю страницы…');
     await new Promise(resolve => setTimeout(resolve, 15));
     try {
       if (token !== revision) { note('Данные изменились. Запустите разбор снова.'); return; }
-      const parsed = globalThis.AnswerMap.run(snapshot, custom, topic);
+      const parsed = globalThis.AnswerMap.run(snapshot, custom, topic, mode);
       present(parsed);
     } catch (error) {
       note('Разбор не выполнен. ' + (error?.message || String(error)));
     } finally {
-      byId('analyze').disabled = false;
+      analyzing = false;
+      byId('analyze').disabled = queryPreview.blocked;
     }
   };
   for (const button of viewButtons) {
@@ -1389,6 +1846,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
   function reportMarkdown() {
     const lines = ['# Карта ответов', ''];
     if (report.topic) lines.push('Тема своей страницы · ' + oneLine(report.topic), '');
+    lines.push(queryCounts(report), '');
     lines.push('## Источники', '');
     for (const page of report.pages) {
       const url = safeUrl(page.url);
@@ -1443,6 +1901,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     setTimeout(() => URL.revokeObjectURL(fileUrl), 1000);
   };
   showSource();
+  refreshQueryPreview();
 })();
 
 </script>
