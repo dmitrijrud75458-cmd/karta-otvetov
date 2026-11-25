@@ -749,6 +749,39 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
   const materialWord = /(?:стал[ьи]|алюмини[йя]|мед[ьи]|полимер[а-я]*|пластик[а-я]*|дерев[оа]|древесин[а-я]*|чугун[а-я]*|бетон[а-я]*|полипропилен[а-я]*|поликарбонат[а-я]*|нержавейк[а-я]*|резин[а-я]*|стекл[оа]|хлоп(?:ок|к[а-я]*)|шерст[ьи]|полиэстер[а-я]*)(?![а-я])/iu;
   const materialCue = /(?:изготов[а-я]*|выполн[а-я]*|сделан[а-я]*|производ[а-я]*)\s+из\s|(?:материал|сырье)\s*[:—–-]\s*\S|(?:изготов[а-я]* из|состоит из)\s+\S/iu;
   const logistics = /достав|отгруз|привез|курьер/iu;
+  const timeStages = {
+    estimate:/расч[её]т|рассчит|рассчита|смет[а-я]*|коммерческ[а-я]* предложени/iu,
+    reply:/ответ(?:а|у|ом|им|ят|ит|ите|ить|им)?(?![а-яё])|отвеч|обратн[а-я]* связ|перезвон|свяж[а-я]* с вами|сообщим|уточним/iu,
+    shipping:logistics,
+    manufacture:/изготов|изготавл|производств|произвед[её]м|выпустим|выточим/iu
+  };
+  const timeLabels = {estimate:'Сколько времени занимает расчёт?', reply:'Каков срок ответа?'};
+  const bareDuration = new RegExp('^(?:(?:обычно|примерно|около|не более|не менее|за|до|от)\\s+)?(?:\\d+\\s*(?:до|[–—-])\\s*)?(?:'+duration.source+')[а-яё]*[.!]?$', 'iu');
+  function timeStage(text) {
+    return Object.keys(timeStages).find(key => timeStages[key].test(text)) || '';
+  }
+  function timedAction(evidence,localLabel='') {
+    const period=evidence.match(duration);
+    let timedText=evidence;
+    if (period) {
+      // A price calculation mentioned as a prerequisite does not time the calculation.
+      const afterValue=period.index+period[0].length;
+      timedText=evidence.slice(0,afterValue)+evidence.slice(afterValue).split(/\s+(?:после|с момента|со дня|при условии)\s+/iu,1)[0];
+      timedText=timedText.replace(/^\s*(?:после|с момента|со дня)\s+[^,;]+,\s*/iu,'');
+    }
+    const action=timeStage(timedText);
+    if (action) return action;
+    // Only an isolated duration may take its meaning directly from a labelled field or FAQ.
+    if (bareDuration.test(evidence) && /срок|сколько|долго|смета|расч[её]т|ответ|доставк|изготовление$/iu.test(localLabel))
+      return timeStage(localLabel);
+    return '';
+  }
+  function timeClauses(sentence) {
+    if (!duration.test(sentence)) return [sentence];
+    const clauses=sentence.split(/(?:\s*[;,]\s*(?:(?:а|но|и|затем)\s+)?|\s+и\s+)(?=(?:мы\s+)?(?:на\s+)?(?:изгот|производ|ответ|отвеч|рассчит|рассчита|расч[её]т|достав|отгруз|срок|смет|перезвон|втулк))/iu);
+    if (new Set(clauses.map(timeStage).filter(Boolean)).size < 2) return [sentence];
+    return clauses.map(c=>c.trim()).filter(Boolean);
+  }
   const priceCue = /цен[а-я]*|стоимост|сколько стоит|сколько стоят|расценк|тариф|почем/iu;
   const requestQuestion = /(?:как|где|куда|у кого)[^?!.;]{0,40}(?:узнать|уточнить|запросить|получить|заказать)[^?!.;]{0,48}(?:цен[ауые]|стоимост|расч[её]т|коммерческ[а-я]+ предложени)/iu;
   function explainsPriceRequest(s,h='') {
@@ -803,6 +836,10 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
   }
   const genericFacet = /^(?:габариты|размеры|параметры|коммерческое предложение|условия(?: доставки| оплаты| возврата)?|доставка и оплата)$/iu;
   function inferredQuery(rule,ctx,s) {
+    if (rule.key==='leadtime') {
+      const stage=timedAction(s,ctx.at(-1));
+      if (timeLabels[stage]) return timeLabels[stage];
+    }
     const local = subjectIn(s);
     const topic = [...ctx].reverse().find(h=>!genericFacet.test(h) && !rules.some(r=>r.heading.test(h) && words(h).length<=2) && !focusTerms.some(([,re])=>re.test(h) && words(h).length===1));
     const facet = focusTerms.find(([,re])=>re.test(s)) || (ctx.length && focusTerms.find(([,re])=>re.test(ctx[ctx.length-1])));
@@ -841,6 +878,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     const request = requestQuestion.test(q) && !/(?:от чего|из чего|по (?:какой )?формуле|какие факторы)/iu.test(q);
     const calc=/(?:рассчит|рассчет|расчет|складыва|зависи|определя|формир|вычисл|счита)/iu.test(q) && priceCue.test(q);
     const keys=rules.filter(rule=>rule.heading.test(q)).map(rule=>rule.key);
+    if (keys.includes('leadtime') && timeStage(q)==='estimate' && !/(?:сколько (?:стоит|стоят)|какова цена)|\sи\s/iu.test(q)) return ['leadtime'];
     if (calc && !keys.includes('pricing')) keys.push('pricing');
     for (const [label,pattern] of fieldAliases) if (pattern.test(q)) keys.push(fieldKey(label));
     const specificPeriod=keys.includes('lifetime') || keys.includes('warranty');
@@ -853,6 +891,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     if (nonanswer.test(s) && !explainsPriceRequest(s,q)) return false;
     const match = key=>hits.some(rule=>rule.key===key);
     const identified = keysForQuery(q);
+    if (identified.includes('leadtime') && timeStage(q) && timedAction(s,q)!==timeStage(q)) return false;
     const qFocus = focusTerms.filter(([,test])=>test.test(q));
     const sFocus = focusTerms.filter(([,test])=>test.test(s));
     if (qFocus.length && sFocus.length && !qFocus.some(([key])=>sFocus.some(([f])=>f===key))) return false;
@@ -959,7 +998,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
           }
         }
       }
-      for (const sentence of chunk.table && useful ? [] : sentences(chunk.text || '')) {
+      for (const sentence of chunk.table && useful ? [] : sentences(chunk.text || '').flatMap(timeClauses)) {
         if (formChrome(sentence) && !explainsPriceRequest(sentence,active || heading)) continue;
         hasEditorialText=true;
         if (/\?\s*$/u.test(sentence)) { active=sentence.replace(/^(?:вопрос|q)\s*[:.]\s*/iu,''); unresolved.add(active); continue; }
@@ -1007,7 +1046,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     }
     return {answers,fluff,review,questions};
   }
-  globalThis.CompetitorAnalyzer={analyze,keysForQuery,fieldKey,fieldTerms};
+  globalThis.CompetitorAnalyzer={analyze,keysForQuery,fieldKey,fieldTerms,timeStage,timedAction};
 })();
 
 </script>
@@ -1264,7 +1303,52 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     }
     return out;
   }
-  const match=(prepared,query)=>findMatches(prepared,query,false);
+  const orderMethod=/^(?:как\s+(?:можно\s+)?(?:заказать|оформить\s+заказ(?:\s+на)?)|порядок\s+(?:оформления\s+)?заказа)\s+/iu;
+  const submitOrder=/(?:оставьте|подайте|отправьте|направьте|заполните|можно (?:оставить|отправить|заполнить)|необходимо (?:подать|отправить|заполнить))\s+(?:нам\s+)?(?:заявку|форму|бланк|заказ)|заявк[уиа]\s+(?:можно отправить|принимаем|принимаются)\s+(?:на|по|через)/u;
+  const sendData=/(?:пришлите|присылайте|отправьте|направьте|предоставьте|приложите|прикрепите|загрузите)\s+(?:нам\s+)?(?:ваш[а-я]*\s+)?(?:чертеж|эскиз|задание|описание задачи|проект|спецификацию)/u;
+  const contact=/свяжитесь|позвоните|закажите (?:обратный )?звонок|напишите|обратитесь|обращайтесь/u;
+  const orderPurpose=/оформить заказ|для (?:оформления )?заказа|чтобы заказать|для заключения договора|по вопросам заказа|принимаем заявки|принимаются заявки/u;
+  const otherPurpose=/подписк|резюме|ваканси|доставк|возврат|жалоб|гарантийн[а-я]* (?:ремонт|случ|обращ)|оставить отзыв|на ремонт по гарантии|заявк[а-я]* на звонок/u;
+  function orderCoverage(prepared,query) {
+    const subject=query.replace(orderMethod,'').trim(), action=typeOf(subject).action;
+    const missing={status:'missing',evidence:[],note:''};
+    if(!action) return missing;
+    const requested=lexical(subject).filter(word=>!stop.has(word) && !service.some(r=>r.name.test(word))).map(token);
+    if(!requested.length) return missing;
+    let best=missing;
+    for(const c of prepared) {
+      if(c.pieces || c.pricedService) continue;
+      const text=c.raw.replace(/\*/gu,'');
+      if(otherPurpose.test(text) || /(?:^|\s)не\s+(?:оставля|отправ|заполня|прикреп|загруж|звон|пишите|обраща|присыла|принима)/u.test(text)) continue;
+      const actionStep=submitOrder.test(text) || sendData.test(text) || contact.test(text);
+      if(!actionStep) continue;
+      const headings=c.section.split('\u001f').reverse();
+      if(headings.some(h=>otherPurpose.test(norm(h)))) continue;
+      const namesOtherObject=s=>terms(s).some(t=>knownObjects.has(t) && !requested.includes(t));
+      const titled=headings.find(h=>service.some(s=>s.name.test(h)) || terms(h).some(t=>knownObjects.has(t)));
+      if(namesOtherObject(text) && !requested.every(t=>c.tokens.has(t)) || titled && namesOtherObject(titled) && !requested.every(t=>terms(titled).includes(t))) continue;
+      if(titled && service.some(s=>s.name.test(titled)) && !action.name.test(titled)) continue;
+      if(service.some(s=>s.key!==action.key && s.name.test(text)) && !action.name.test(text)) continue;
+      const heading=[titled,...headings,...c.titles].find(h=>h && !neg.test(h) && action.name.test(h) && requested.every(t=>terms(h).includes(t)));
+      // A seller's statement in the same passage can bind a generic instruction to its product.
+      const anchor=prepared.find(p=>!p.pieces && p.chunkId===c.chunkId &&
+        localPredicate(p.raw,action) && requested.every(t=>p.tokens.has(t)));
+      if(!heading && !anchor && !(action.name.test(text) && requested.every(t=>c.tokens.has(t)))) continue;
+      const inOrderSection=headings.some(h=>orderMethod.test(norm(h)) || /условия заказа|порядок заказа|оформление заказа|как заказать/u.test(norm(h)));
+      const explicit=orderPurpose.test(text) || inOrderSection || submitOrder.test(text) && /(?:бланк|форму|заявку)\s+(?:на\s+)?заказ/u.test(text);
+      if(!explicit && !submitOrder.test(text) && !(sendData.test(text) && /расчет|стоимост/u.test(text))) continue;
+      const evidence=[{chunkId:c.chunkId,quote:c.quote,...(heading && !anchor?{binding:heading}:{})}];
+      if(anchor && anchor.quote!==c.quote) evidence.push({chunkId:anchor.chunkId,quote:anchor.quote});
+      if(explicit) return {status:'full',evidence,note:'Указано действие клиента для оформления заказа.'};
+      if(best.status==='missing') best={status:'partial',evidence,note:'Описано обращение за расчётом. Дальнейшее оформление заказа требует уточнения.'};
+    }
+    return best;
+  }
+  function match(prepared,query) {
+    if(!orderMethod.test(query)) return findMatches(prepared,query,false);
+    const answer=orderCoverage(prepared,query);
+    return answer.status==='full' ? answer.evidence : [];
+  }
   const manufacturingCost=/(?:^|[^а-я])(?:цен[ауы]|стоимост[ьи])\s+(?:(?:работ|услуг[и]?)\s+по\s+|на\s+)?(?:изготовлени[яиею]|производств[оау])\s+([^.!?;:—–]{1,120})/iu;
   const priceMethod=/рассчитыва[а-я]*|зависи[а-я]*|определя[а-я]*|формиру[а-я]*|складыва[а-я]*|учитыва[а-я]*|влия[а-я]*/iu;
   const priceFactor=/трудоемк|тираж|материал|размер|диаметр|количеств|документац|чертеж|оснастк|заготовк|сложност|наладк|настройк|врем[ея] работы|операци|партии|серийн[а-я]* производств/iu;
@@ -1310,6 +1394,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     return out;
   }
   function coverage(prepared,query) {
+    if(orderMethod.test(query)) return orderCoverage(prepared,query);
     const exact=match(prepared,query);
     if(exact.length) return {status:'full',evidence:exact,note:''};
     const q=norm(query);
@@ -1566,7 +1651,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
   const featureList=[['бурт',/бурт/u],['канавка',/канав/u],['паз',/(?:^|[^а-я])паз[а-я]*(?![а-я])/u]];
   const ngram=(text, terms)=>terms.every(t=>t.test(text));
   function prepare(page) {
-    const passages=[];
+    const passages=[],faq=new Map();
     const dominant=norm(page.title || '');
     for(const [index,c] of (page.chunks || []).entries()) {
       if(c.kind==='question' || c.table) continue;
@@ -1580,16 +1665,62 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
         const body=norm(quote);
         const prev=(page.chunks || [])[index-1];
         const lead=prev && prev.text.length<=260 && /[:：]\s*$/u.test(prev.text) && JSON.stringify(prev.path)===JSON.stringify(c.path) ? norm(prev.text) : '';
-        passages.push({chunkId:c.id,quote,body,context:[dominant,...path.map(norm),heading,lead].join(' '),lead,scope});
+        const passage={chunkId:c.id,quote,body,context:[dominant,...path.map(norm),heading,lead].join(' '),lead,scope};
+        passages.push(passage);
+        if (heading.endsWith('?')) {
+          if (!faq.has(heading)) faq.set(heading,[]);
+          faq.get(heading).push(passage);
+        }
       }
     }
-    return {passages,title:dominant};
+    return {passages,faq,title:dominant};
+  }
+  function exactTechnicalFaq(rows,q) {
+    let best=null;
+    const objects=nounGroups.filter(([,pattern])=>pattern.test(q));
+    const qualifiers=materials.filter(pattern=>pattern.test(q));
+    for (const {chunkId,quote,body} of rows) {
+      // The heading identifies the subject of an elliptical reply ("Да, если…").
+      // It cannot establish an offer for another named item or material.
+      if (objects.length && !objects.some(([,r])=>r.test(body)) && nounGroups.some(([,r])=>r.test(body))) continue;
+      if (!qualifiers.every(r=>r.test(body))) continue;
+      let status, note;
+      if (/можно ли|обязателен ли/u.test(q) && /без (?:рабочего )?чертежа/u.test(q) && !/срок|цен|сколько|парти|изношен/u.test(q)) {
+        if (!/эскиз|образец/u.test(body) || !/можно (?:предоставить|передать|прислать)|принимаем (?:эскиз|образец)/u.test(body)) continue;
+        if (!rough.test(body) || !measured.test(body) || /невозможно предоставить|(?:эскиз|образец)[^.!?]{0,30}не принимаем/u.test(body)) continue;
+        status='partial';note='Для предварительного рассмотрения принимают образец или эскиз с размерами. Условия изготовления уточняют отдельно.';
+      } else if (/нужно ли|следует ли/u.test(q) && /внутренн[а-я]* диаметр/u.test(q) && /после запрессовки/u.test(q)) {
+        if (!/внутренн[а-я]* диаметр/u.test(body) || !/может (?:уменьшиться|измениться)|уменьшается/u.test(body) || !/натяг|запрессовк/u.test(body)) continue;
+        status='full';note='В ответе указано, при какой посадке может измениться внутренний диаметр.';
+      } else if (/можно ли/u.test(q) && /одн[уо] [а-я]+/u.test(q) && /парти|сери/u.test(q) && !/срок|цен|сколько|без |чертеж/u.test(q)) {
+        if (!/(?:принимает|принимаем|выполняет|выполняем) (?:как )?единичн[а-я]*(?: и серийн[а-я]*)? заказ/u.test(body)) continue;
+        if (/не (?:принимает|принимаем|выполняет|выполняем)/u.test(body)) continue;
+        status='full';note='Компания прямо сообщает, что выполняет единичные заказы.';
+      } else if (/какие допуски|какую точность/u.test(q)) {
+        if (!/допуск/u.test(body) || !/достижимость зависит от|достижим[а-я]* допуск[а-я]* завис[а-я]* от/u.test(body) || !/материал|размер|геометри|конструкци/u.test(body)) continue;
+        if (/\d/u.test(body)) continue;
+        status='partial';note='Страница перечисляет условия, от которых зависит достижимый допуск. Численные значения не приведены.';
+      } else if (/можно ли/u.test(q) && /вместо|заменить/u.test(q) && /снят[а-я]* с производства/u.test(q)) {
+        if (!/можно изготовить|изготавливаем аналог/u.test(body) || !/аналог/u.test(body) || !/проверк[аи] .*применимости|учесть|необходимо учитывать/u.test(body)) continue;
+        if (/невозможно изготовить|нельзя использовать|не подходит/u.test(body)) continue;
+        status='full';note='Компания описывает изготовление аналога и условия проверки его применимости.';
+      }
+      if (status) {
+        best={status,evidence:[{chunkId,quote}],note};
+        if (status==='full') return best;
+      }
+    }
+    return best;
   }
   function assess(prepared,query) {
     const q=norm(query);
     if(!q || /доставк|адрес|гаранти|в москве|в казани|(?:в|для)\s+(?:компании|региона|города)\s|^не\s/u.test(q) || /\d/u.test(q)) return null;
     // A named or dimensioned model needs its own proof; the generic technical answer is insufficient.
     if(/(?:[А-ЯA-Z]{2,}[-‑]\d|модел[ьи]\s+\S)/iu.test(query) || /\s(?:в|из|для|по) [А-ЯЁ][а-яё]{2,}/u.test(query)) return null;
+    if (prepared.faq.has(q)) {
+      const direct=exactTechnicalFaq(prepared.faq.get(q),q);
+      if (direct) return direct;
+    }
     const explicitTarget=q.match(/(?:изготовить|заказать|выточить|сделать)\s+(?:(?:новую|новый|новое|такую|такой|(?:бронзов|латунн|нержавеющ|алюминиев|чугунн|пластиков|медн|стальн|керамическ)[а-я]+)\s+){0,2}([а-я]+)/u)?.[1] || '';
     const subject=explicitTarget || q.match(/(?:эскиз[ауе]?|изготовлени[ея]|образца)\s+([а-я]+)/u)?.[1] || '';
     const object=nounGroups.find(([,r])=>r.test(subject));
@@ -1885,6 +2016,9 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
   const inText=(re,s)=>s.match(re)?.[0].trim() || '';
   function classify(query, chunk, quote, binding) {
     const context=[binding,chunk.heading].filter(Boolean).join(' ');
+    if (/^(?:диаметр|длина|ширина|высота|глубина) обработки(?:$|\s+—)/iu.test(query)) {
+      return {contentType:'Возможности оборудования',reason:/\d/u.test(quote)?'Источник указывает рабочий диапазон обработки.':'В источнике указано оборудование, к которому относится диапазон обработки.'};
+    }
     const typed=[];
     function add(contentType,intent,reason) {
       typed.push({contentType,intent:intent.test(query),reason});
@@ -2052,6 +2186,18 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     leadtime:'срок', purpose:'назначение', documents:'документы', address:'адрес', schedule:'расписание',warranty:'гарантия',lifetime:'срок службы',load:'нагрузка',priceRequest:'как узнать стоимость'
   };
   const genericProperties = {width:'Какова ширина изделия?',height:'Какова высота изделия?',length:'Какова длина изделия?',thickness:'Какова толщина материала изделия?',diameter:'Каков диаметр изделия?',depth:'Какова глубина изделия?',weight:'Какова масса изделия?',material:'Из какого материала изготовлено изделие?'};
+  const capacityLabels={diameter:'Диаметр обработки',length:'Длина обработки',width:'Ширина обработки',height:'Высота обработки',depth:'Глубина обработки'};
+  const capacityPatterns=Object.fromEntries(Object.entries(capacityLabels).map(([key,label])=>[
+    key,new RegExp('(?:^|[^а-я])'+label.split(' ')[0].replace(/а$/u,'')+'[а-я]*\\s+обработки(?=\\s*(?:$|[,:;.!?№—–()\\d-]|до\\s|от\\s|на\\s|станк|заготов|составля|равен|не более|мм|см))','iu')
+  ]));
+  function processingLimit(text,key) {
+    return capacityPatterns[key]?.test(text) || false;
+  }
+  function machineCaption(chunk) {
+    if (!chunk) return '';
+    return [chunk.text,chunk.heading].find(text=>text && text.length<=100 && !/[\n.!?]/u.test(text) &&
+      /(?:^|\s)(?:станки|станок|обрабатывающий центр|обрабатывающие центры)(?:\s|$)/iu.test(text)) || '';
+  }
   const stop = new Set(('а в во и на к по от со с об о для из у под за до сколько как какова каковы каков какой какая какое какую какие каких какому какого каким чем чего что ли где когда это этого этой этих эту он она они его ее их есть составляет составляют составить составляет ли указана указан указаны указано описанного описанной данной данного какой каков каково может можно узнать изделие изделия изделию товар товара модель модели параметр параметры странице страницы размер размеры между какая именно один какая составляет сколько каких нужно нужен нужны').split(/\s+/u));
   const aliases = [
     [/^(?:ширин)/u,'width'],[/^толщ(?:ин)?/u,'thickness'],[/^длин/u,'length'],[/^высот/u,'height'],[/^диаметр/u,'diameter'],[/^глубин/u,'depth'],
@@ -2097,7 +2243,8 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
   function queryKeys(query) {
     const keys = CompetitorAnalyzer.keysForQuery(query);
     // "Толщина материала" describes a thickness, while "толщина и материал" asks for two values.
-    return keys.filter(key => !(key==='material' && /(?:толщин|длин|высот|ширин)[а-я]*\s+(?:стали|материала|металла)/iu.test(query)));
+    return keys.filter(key => !(key==='material' && /(?:толщин|длин|высот|ширин)[а-я]*\s+(?:стали|материала|металла)/iu.test(query)))
+      .map(key=>processingLimit(query,key)?'capacity:'+key:key);
   }
   function scopes(q,keys) {
     const omitted = new Set(keys);
@@ -2206,6 +2353,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
   function prepare(page,index) {
     const analysis=CompetitorAnalyzer.analyze(page);
     const chunks=new Map(page.chunks.map(c=>[c.id,c]));
+    const positions=new Map(page.chunks.map((chunk,i)=>[chunk.id,i]));
     const input=[...analysis.answers];
     const covered=new Set(input.filter(f=>Number.isInteger(f.cellIndex)).map(f=>[f.chunkId,f.cellIndex,f.key].join('/')));
     for (const c of page.chunks) if (c.table) {
@@ -2224,8 +2372,24 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
         binding=[t.headers[0],t.cells[0],t.headers[i]].filter(Boolean).join(' · ');
         scope=[page.title?.includes('?')?'':page.title,...sections,binding,t.cells[i]].join(' ');
       } else if (chunk.table && !fact.scope && chunk.table.cells.length>2 && dimensionKeys.has(fact.key)) continue;
+      let specific=fact;
+      if (processingLimit(fact.evidence,fact.key) || processingLimit(binding,fact.key)) {
+        const i=positions.get(chunk.id);
+        const nearby=[chunk,...page.chunks.slice(Math.max(0,i-2),i).reverse().filter(c=>c.path.join('\n')===chunk.path.join('\n'))];
+        const captionChunk=nearby.find(machineCaption);
+        const caption=machineCaption(captionChunk);
+        const query=[capacityLabels[fact.key],caption].filter(Boolean).join(' — ');
+        specific={...fact,query,key:'capacity:'+fact.key};
+        if (caption && caption===captionChunk.text && caption!==fact.evidence) specific.machineSource={chunkId:captionChunk.id,quote:caption};
+        scope=[caption,capacityLabels[fact.key],fact.evidence,binding].join(' ');
+      }
       const allTerms=terms(scope);
-      const item={...fact, binding, exact:plainKey(fact.query),codes:productCodes(scope),scopeTerms:new Set(allTerms),vector:index.vector(allTerms),group:contentScope(chunk,fact.evidence)};
+      const item={...specific,binding,exact:plainKey(specific.query),codes:productCodes(scope),scopeTerms:new Set(allTerms),vector:index.vector(allTerms),group:contentScope(chunk,fact.evidence)};
+      if (item.key==='leadtime') {
+        item.timedAction=CompetitorAnalyzer.timedAction(item.evidence,binding || chunk.heading || '');
+        const requestedStage=CompetitorAnalyzer.timeStage(item.query);
+        if (requestedStage && requestedStage!==item.timedAction) continue;
+      }
       facts.push(item);
       if (!byKey.has(item.key)) byKey.set(item.key,[]);
       byKey.get(item.key).push(item);
@@ -2304,6 +2468,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
       return verifiedCoverage(service,page,entry,index);
     }
     const required=entry.keys;
+    const requestedStage=required.includes('leadtime') ? CompetitorAnalyzer.timeStage(query) : '';
     const needs=entry.scope;
     const exact=plainKey(query);
     const candidates = unique([...(page.byQuery.get(exact)||[]),...required.flatMap(k=>page.byKey.get(k)||[])]);
@@ -2312,6 +2477,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
       const direct=exact===fact.exact;
       // Identical wording may refer to a section title, a definition or a literal field.
       if (required.length && !required.includes(fact.key)) continue;
+      if (fact.key==='leadtime' && requestedStage && fact.timedAction!==requestedStage) continue;
       if (!direct && !needs.every(t=>fact.scopeTerms.has(t))) continue;
       if (!direct && entry.codes.length && !entry.codes.every(c=>fact.codes.includes(c))) continue;
       const group=fact.group;
@@ -2330,10 +2496,27 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
       const id=[fact.chunkId,fact.evidence,fact.binding].join('\0');
       if (seen.has(id)) continue;
       seen.add(id);
+      if (fact.machineSource && !evidence.some(item=>item.chunkId===fact.machineSource.chunkId && item.quote===fact.machineSource.quote)) evidence.push({...fact.machineSource,binding:'',score:null});
       evidence.push({chunkId:fact.chunkId,quote:fact.evidence,binding:fact.binding,score});
     }
     const note=status==='partial'?'Подтверждено: '+met.map(k=>labels[k]||k).join(', ')+'. Требует подтверждения: '+required.filter(k=>!met.includes(k)).map(k=>labels[k]||k).join(', ')+'.':'';
     return {status,evidence,note};
+  }
+  function incompleteInferredQuery(query) {
+    // Inferred topics may contain a heading and an extracted subject. Inspect
+    // each segment, because a following property can mask a truncated subject.
+    const segments=query.replace(/\*\*|__/gu,'').split(/\s+[—–]\s+/u);
+    return segments.some(segment=>{
+      const label=segment.trim().replace(/[.:]+$/u,'').trim();
+      const clause=norm(label);
+      if (/(?:^|\s)(?:при|от|по|на|из|для|без|после|между|перед|или|либо|чтобы|поскольку)$/u.test(clause)) return true;
+      if (/\s[вкисуо]$/u.test(label) || /^(?:если|поскольку)\s[^,]+$/u.test(clause)) return true;
+      if (/^[а-я]+(?:ть|ти|чь)(?:ся)?\s+(?:или|либо|и|но|а также)\s/u.test(clause)) return true;
+      if (/^[а-я]+(?:ть|ти|чь)(?:ся)?\s+не только\s/u.test(clause) && !/\sно (?:и|также)\s/u.test(clause)) return true;
+      if (/^((?:также|обычно|часто|иногда)\s+)?(?:может|могут|должен|должны|следует|необходимо)$/u.test(clause)) return true;
+      if (/^(?:кажд(?:ая|ый|ое)|од(?:на|ин|но)|люб(?:ая|ой|ое)) из (?:них|этих)$/u.test(clause)) return true;
+      return /,\s*(?:(?:из|для|в|на|с)\s+)?(?:котор[а-я]*|чей|чья|чье)[^,]*\s(?:часто|обычно|редко|входит|входят|включает|включают|является|являются)$/u.test(clause);
+    });
   }
   function run(sources,custom,topic='',mode='list',trafficText='') {
     const customInput = parseQueryInput(custom,mode);
@@ -2365,6 +2548,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     }
     function remember(q,origin,keys) {
       if (!q || !plainKey(q)) return;
+      if (origin==='По содержанию' && incompleteInferredQuery(q)) return;
       const k=plainKey(q);
       if (!all.has(k)) all.set(k,entryFor(q,keys));
       all.get(k).origins.add(origin);
