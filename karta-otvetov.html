@@ -155,6 +155,27 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
 .evidence { margin: 0; padding: .55rem .8rem; border-left: 3px solid #5b9f83; background: #f0f7f3; white-space: pre-line; }
 .chunk-text { margin: .6rem 0 0; color: #354a43; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .empty { color: var(--sub); background: #f7faf8; }
+.traffic-input { margin-top: 1.15rem; }
+.traffic-input .field { margin-top: .6rem; }
+.competition-tools { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; align-items: center; justify-content: space-between; }
+.competition-tools h3, .profile-title { font-size: 1.24rem; }
+.compare-scroll { min-width: 0; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.compare-table { border-collapse: collapse; width: 100%; font-size: .94rem; }
+.compare-table th, .compare-table td { border: 1px solid #dbe4df; padding: .6rem .7rem; text-align: left; vertical-align: top; }
+.compare-table thead th { background: #edf4ef; }
+.compare-table tbody th { min-width: 10rem; max-width: 22rem; font-weight: 600; }
+.compare-table td { min-width: 11rem; }
+.compare-table summary { min-height: 1.8rem; max-width: 19rem; }
+.compare-table .evidence { min-width: 12rem; max-width: 30rem; }
+.compare-table details[open] > .cell-content { min-width: 15rem; max-width: 30rem; }
+.cell-content, .profile-topic { display: grid; gap: .55rem; }
+.profile-topic { border-top: 1px solid var(--line); padding-top: .65rem; }
+.profile-topic h4 { margin: 0; font-size: 1rem; }
+.profile-topics > summary { padding-block: .35rem; }
+.profile-topics[open] .profile-topic { margin-top: .5rem; }
+.clicks-note, .traffic-label { font-size: .9rem; color: var(--sub); }
+.click-ranking { margin: 0; padding-inline-start: 1.5rem; }
+.click-ranking li + li { margin-top: .3rem; }
 .source-result { display: grid; gap: .5rem; border-top: 1px solid #dce5df; padding-top: .8rem; min-width: 0; }
 .source-result + .source-result { margin-top: .15rem; }
 .result-line, .decision { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem .85rem; }
@@ -263,6 +284,14 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
             </div>
           </div>
         </div>
+        <details class="traffic-input">
+          <summary>Добавить статистику владельца сайта (по желанию)</summary>
+          <div class="field">
+            <label for="traffic-data">Клики по URL и запросу за один период</label>
+            <textarea id="traffic-data" rows="3" aria-describedby="traffic-hint" placeholder="URL;Запрос;Клики&#10;https://site.ru/stranica;изготовление втулок;24" spellcheck="false"></textarea>
+            <small id="traffic-hint">Вставьте три столбца из таблицы или CSV с разделителем «;». Заголовки необязательны. URL должен совпадать со ссылкой источника. Данные обрабатываются в браузере.</small>
+          </div>
+        </details>
       </details>
       <div class="actions">
         <button type="button" class="btn primary" id="analyze">Разобрать страницы</button>
@@ -279,12 +308,13 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
       <button type="button" class="btn" id="export">Скачать отчёт&nbsp;·&nbsp;Markdown</button>
     </div>
     <p id="report-warnings" hidden></p>
-    <p class="report-caption">Запросы сформулированы по содержанию страниц или добавлены вами. Статус отражает полноту найденного ответа. Поисковая частотность здесь не измеряется.</p>
+    <p class="report-caption">У каждого запроса указан источник формулировки. Статус показывает, насколько полно страница отвечает на запрос.</p>
     <div class="report-tools">
       <div class="view-tabs" role="group" aria-label="Вид результатов">
         <button type="button" data-view="answers" aria-pressed="true">Запросы <span data-count>0</span></button>
         <button type="button" data-view="fluff" aria-pressed="false">Вода <span data-count>0</span></button>
         <button type="button" data-view="review" aria-pressed="false">На проверку <span data-count>0</span></button>
+        <button type="button" data-view="competition" aria-pressed="false">Конкуренты <span data-count>0</span></button>
       </div>
       <label class="filter" for="result-source">Источник <span class="select-wrap"><select id="result-source"><option value="">Все страницы</option></select></span></label>
     </div>
@@ -883,7 +913,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
           if (nonanswer.test(evidence) && !rules.find(r=>r.key==='pricing').test(evidence,active || heading)) continue;
           const hits=rules.filter(rule=>rule.test(evidence,active || heading));
           const pair=evidence.match(/^([^:\n]{2,65}?)(?:\s*:\s*|\s+[—–]\s+)(\S.{0,239})$/u);
-          if (pair) addField(pair[1],pair[2],evidence);
+          if (pair && !/^это(?:\s|$)/iu.test(pair[2])) addField(pair[1],pair[2],evidence);
           if (!pair && !split.fluff.length) {
             const prompted=fieldAliases.find(([,pattern])=>pattern.test(normalize(active || heading)));
             if (prompted) {
@@ -1139,6 +1169,335 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
 <script>
 (() => {
   'use strict';
+
+  const queryLabels = new Set(['запрос', 'запросы', 'поисковый запрос', 'поисковые запросы', 'поисковая фраза', 'ключевая фраза', 'фраза', 'query', 'queries', 'search query', 'search term', 'top queries']);
+  const pageLabels = new Set(['url', 'адрес страницы', 'url страницы', 'url источника', 'страница', 'страницы', 'страница входа', 'посадочная страница', 'целевая страница', 'page', 'page url', 'landing page', 'landing page url', 'top pages']);
+  const nameLabels = new Set(['источник', 'название источника', 'имя источника', 'конкурент', 'название страницы', 'source', 'source name', 'competitor']);
+  const clickLabels = new Set(['клики', 'клик', 'кликов', 'количество кликов', 'число кликов', 'клики, шт.', 'клики (шт.)', 'clicks', 'click count', 'total clicks']);
+  const otherMetrics = /^(?:показы|частотность|позиция|средняя позиция|показы в поиске|визиты|просмотры|impressions|position|average position|volume|search volume|ctr|sessions)$/iu;
+  const label = value => value.trim().toLowerCase().replace(/[_\s]+/gu, ' ');
+
+  function urlKey(value) {
+    if (!/^https?:\/\//iu.test(value)) return '';
+    try {
+      const url = new URL(value);
+      if (!url.hostname || url.username || url.password) return '';
+      url.hash = '';
+      return url.href;
+    } catch { return ''; }
+  }
+  function clickCount(value) {
+    const text = value.trim().replace(/[\u00a0\u202f]/gu, ' ');
+    if (!/^\d+$/u.test(text) && !/^\d{1,3}([ .,])\d{3}(?:\1\d{3})*$/u.test(text)) return null;
+    const count = Number(text.replace(/[ .,]/gu, ''));
+    return Number.isSafeInteger(count) ? count : null;
+  }
+  function delimiterFor(text) {
+    let quoted = false, semicolon = false;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === '"') {
+        if (quoted && text[i+1] === '"') i++; else quoted = !quoted;
+      } else if (!quoted) {
+        if (text[i] === '\t') return '\t';
+        if (text[i] === ';') semicolon = true;
+        if (text[i] === '\n') break;
+      }
+    }
+    return semicolon ? ';' : '';
+  }
+  // Excel/Sheets can quote cells containing a delimiter, a double quote or a newline.
+  function* readRows(text, delimiter) {
+    let start = 1, line = 1, values = [], value = '', quoted = false, closed = false, invalid = false;
+    for (let i = 0; i <= text.length; i++) {
+      const char = text[i];
+      if (i === text.length || (!quoted && char === '\n')) {
+        values.push(value);
+        if (values.some(v => v.trim()) || invalid || quoted) yield {line: start, values, invalid: invalid || quoted};
+        start = ++line; values = []; value = ''; quoted = closed = invalid = false;
+      } else if (quoted) {
+        if (char === '"' && text[i+1] === '"') { value += '"'; i++; }
+        else if (char === '"') { quoted = false; closed = true; }
+        else { value += char; if (char === '\n') line++; }
+      } else if (char === delimiter) {
+        values.push(value); value = ''; closed = false;
+      } else if (char === '"' && !value.trim() && !closed) {
+        value = ''; quoted = true;
+      } else if (closed) {
+        if (!/\s/u.test(char)) invalid = true;
+      } else {
+        value += char;
+      }
+    }
+  }
+
+  function parse(raw, pages) {
+    const text = String(raw ?? '').replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n');
+    if (!text.trim()) return {rows: [], warnings: []};
+    const delimiter = delimiterFor(text.replace(/^(?:[^\S\n]*\n)+/u, ''));
+    if (!delimiter) return {rows: [], warnings: ['Разделите поля табуляцией или точкой с запятой. Нужны страница, запрос и клики.']};
+
+    const urls = new Map(), names = new Map();
+    function index(map, key, pageId) {
+      if (!key) return;
+      if (!map.has(key)) map.set(key, new Set());
+      map.get(key).add(pageId);
+    }
+    for (const page of pages || []) {
+      if (page.id == null) continue;
+      index(urls, urlKey(String(page.url || '').trim()), page.id);
+      index(names, String(page.name ?? '').trim(), page.id);
+    }
+    function find(value) {
+      const key = value.trim();
+      return /^https?:\/\//iu.test(key) ? urls.get(urlKey(key)) : names.get(key);
+    }
+
+    const issues = new Map(), observations = new Map();
+    function warn(reason, line) {
+      if (!issues.has(reason)) issues.set(reason, {count: 0, examples: []});
+      const issue = issues.get(reason);
+      issue.count++;
+      if (issue.examples.length < 3) issue.examples.push(line);
+    }
+    let columns, hasHeader = false, dataCount = 0;
+    for (const row of readRows(text, delimiter)) {
+      const {values, line} = row;
+      if (row.invalid) { warn('Проверьте кавычки в полях.', line); continue; }
+      if (!columns) {
+        columns = {page: 0, fallback: -1, query: 1, clicks: 2, width: 3};
+        const headers = values.map(label);
+        const matches = aliases => headers.flatMap((header, i) => aliases.has(header) ? [i] : []);
+        const source = matches(pageLabels), name = matches(nameLabels), query = matches(queryLabels), clicks = matches(clickLabels);
+        const recognized = source.length + name.length + query.length + clicks.length + headers.filter(header => otherMetrics.test(header)).length;
+        const numericData = values.length === 3 && clickCount(values[2]) != null &&
+          (find(values[0]) || !(source.includes(0) || name.includes(0)));
+        const metricHeading = clickLabels.has(headers[2]) || otherMetrics.test(headers[2] || '');
+        if (!numericData && (recognized >= 2 || metricHeading || (values.length !== 3 && recognized))) {
+          if (!clicks.length) return {rows: [], warnings: ['В шапке отсутствует столбец «Клики». Добавьте фактические клики по странице и запросу.']};
+          if (!query.length || !(source.length + name.length)) return {rows: [], warnings: ['В шапке нужны столбцы «URL» или «Источник», «Запрос» и «Клики».']};
+          if ([source, name, query, clicks].some(indices => indices.length > 1)) return {rows: [], warnings: ['В шапке несколько столбцов с одинаковым назначением. Оставьте один столбец для каждого поля.']};
+          columns = {page: source[0] ?? name[0], fallback: source.length && name.length ? name[0] : -1, query: query[0], clicks: clicks[0], width: values.length};
+          hasHeader = true;
+          continue;
+        }
+      }
+      dataCount++;
+      if (values.length !== columns.width) { warn('Проверьте число полей. Ячейку с разделителем заключите в двойные кавычки.', line); continue; }
+      const identity = values[columns.page].trim() || (columns.fallback >= 0 ? values[columns.fallback].trim() : '');
+      const candidates = find(identity);
+      if (!candidates?.size) { warn('Укажите URL или точное название страницы из разбора.', line); continue; }
+      if (candidates.size !== 1) { warn('Несколько страниц совпадают с источником. Укажите уникальный URL или название.', line); continue; }
+      const pageId = candidates.values().next().value;
+      if (columns.fallback >= 0 && values[columns.page].trim()) {
+        const alsoNamed = names.get(values[columns.fallback].trim());
+        if (alsoNamed && !alsoNamed.has(pageId)) { warn('URL и название относятся к разным страницам. Сверьте источник.', line); continue; }
+      }
+      const query = values[columns.query].trim();
+      if (!query) { warn('Заполните поисковый запрос.', line); continue; }
+      const count = clickCount(values[columns.clicks]);
+      if (count == null) { warn('Укажите целое неотрицательное число кликов.', line); continue; }
+      if (!observations.has(pageId)) observations.set(pageId, new Map());
+      const group = observations.get(pageId);
+      if (!group.has(query)) group.set(query, {pageId, query, clicks: count});
+      else if (group.get(query) && group.get(query).clicks !== count) {
+        group.set(query, null);
+        warn('Для одной страницы и запроса указаны разные клики. Сверьте период и оставьте верное значение.', line);
+      }
+    }
+    const rows = [];
+    for (const group of observations.values()) for (const record of group.values()) if (record) rows.push(record);
+    const warnings = Array.from(issues, ([reason, issue]) => {
+      const prefix = issue.count === 1 ? 'Строка ' : 'Строки ';
+      const extra = issue.count > issue.examples.length ? ' и ещё ' + (issue.count - issue.examples.length) : '';
+      return prefix + issue.examples.join(', ') + extra + '. ' + reason;
+    });
+    if (hasHeader && !dataCount && !warnings.length) warnings.push('После шапки добавьте строки со страницей, запросом и кликами.');
+    return {rows, warnings};
+  }
+  globalThis.CompetitorTraffic = Object.freeze({parse});
+})();
+
+</script>
+<script>
+(() => {
+  'use strict';
+  const display = text => String(text || '').replace(/\s+/gu,' ').trim();
+  const sample = (text, size=78) => {
+    const line=display(text);
+    return line.length<=size ? line : line.slice(0,size-1).trimEnd()+'…';
+  };
+  const currency=/(?:\d[\d\s.,–—-]*(?:тыс\.?\s*)?(?:₽|руб[а-я.]*|евро|доллар[а-я]*|USD|EUR)|[₽€$]\s*\d[\d., ]*|бесплатно|без\s+оплаты)/iu;
+  const numeric=/^(?:(?:от|до|около|не менее|не более)\s+)?\d[\d\s.,–—-]*(?:\s*[%°а-яa-z²³/]+)?\.?$/iu;
+  const moneyLabel=/цен[а-я]*|стоимост|тариф|₽|руб(?:л|\.)|евро|EUR|USD/iu;
+  const calc=/рас[сч][а-я]*[её]т|рассчит|рассчита|смет[а-я]*|калькуляц/iu;
+  const methodPrice=/зависит от|складывается из|рассчитыва[а-я]*|рассчит[а-я]*|определя[а-я]*|формиру[а-я]*/iu;
+  const data=/черт[её]ж[а-я]*|эскиз[а-я]*|размер[а-я]*|материал[а-я]*|количеств[а-я]*|тираж[а-я]*|файл[а-я]*|спецификаци[а-я]*|модел[ьи]|техническ[а-я]* задани[а-я]*|артикул[а-я]*/iu;
+  const requestData=/пришлите|приложите|укажите|предоставьте|отправьте|передайте|необходим[а-я]*|требу[а-я]*|понадоб[а-я]*|нуж(?:н[оыа]|ен)|достаточно/iu;
+  const dimensions=/ширин[а-я]*|толщин[а-я]*|высот[а-я]*|длин[а-я]*|диаметр[а-я]*|глубин[а-я]*|нагруз[а-я]*|размер[а-я]*|масс[а-я]*|температур[а-я]*|плотност[а-я]*|объ[её]м[а-я]*|вес(?:ит|а|ом)?/iu;
+  const unit=/\d[\d\s.,–—-]*(?:мм|см|кг|мкм|км|м|грамм[а-я]*|литр[а-я]*|°[СFC]?|В|Вт|А|кПа|бар)(?![а-яa-z])/iu;
+  const material=/стал[ьиьн][а-я]*|бронз[а-я]*|латун[а-я]*|нержав[а-я]*|алюмини[а-я]*|мед[ьи]|чугун[а-я]*|деревян[а-я]*|керами[а-я]*|бетон[а-я]*|полимер[а-я]*|пластик[а-я]*|полиэстер[а-я]*|шерст[а-я]*|хлоп[а-я]*/iu;
+  const production=/изготавлива[а-я]*|изготовим|производим|производит(?:ся|ся\s|\s|$)|производят|выпуска[а-я]*|точим|вытачива[а-я]*|монтиру[а-я]*|ремонтиру[а-я]*|обрабатыва[а-я]*|принимаем заказы|выполняем|выполняет|устанавливаем|проектируем|оказываем|предоставляем услугу/iu;
+  const localWorkshop=/цех|производственн[а-я]* площадк[а-я]*|мастерск[а-я]*|производство\s+(?:расположено|находится)/iu;
+  const date=/\d[\d\s.,–—-]*(?:рабоч[а-я]*\s+|календарн[а-я]*\s+)?(?:час[а-я]*|дн[яеи]|день|дней|сут[а-я]*|недел[а-я]*|месяц[а-я]*|лет|год[а-я]*|минут[а-я]*)|\d{1,2}:\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}/iu;
+  const timing=/срок|гаранти|расписани|длительност|сколько (?:времени|занимает)|как долго|когда|график|режим работ|достав/iu;
+  const directions=/выберите|установите|прикрепите|нажмите|проверьте|заполните|откройте|снимите|отправьте|подайте|приложите|добавьте|следует\s+\S+ть|сначала\s+\S+/iu;
+  const definition=/(?:\s[—–-]\s+это|представляет собой|называется|обозначает|означает|это\s+(?:процесс|способ|система|устройство|метод))/iu;
+  const purpose=/предназначен[а-я]*\s+для|применя[а-я]*\s+(?:для|в|при)|использу[а-я]*\s+(?:для|в|при)|служит\s+для/iu;
+  const comparison=/в отличи[еи] от|отличается (?:тем|от)|по сравнению с|тогда как|(?:больше|меньше|выше|ниже|быстрее),? чем/iu;
+  const docs=/паспорт[а-я]*|заявлени[а-я]*|справк[а-я]*|доверенност[а-я]*|удостоверени[а-я]*|свидетельств[а-я]*/iu;
+  const address=/(?:улиц[а-я]*|ул\.|проспект|набережная|переулок|шоссе)\s+[^.!?]{1,60}\d/iu;
+  const field=/^[а-яёa-z][^.!?;:\t\n]{1,55}\s*:\s*\S/iu;
+  const inText=(re,s)=>s.match(re)?.[0].trim() || '';
+  function classify(query, chunk, quote, binding) {
+    const context=[binding,chunk.heading].filter(Boolean).join(' ');
+    const typed=[];
+    function add(contentType,intent,reason) {
+      typed.push({contentType,intent:intent.test(query),reason});
+    }
+    const value=(subject,match)=>subject+' «'+sample(match)+'».';
+    const cell=Boolean(chunk.table && binding);
+    const amount=inText(currency,quote);
+    if(amount || cell && numeric.test(quote) && moneyLabel.test(binding)) {
+      add('Цена и тариф',/цен[а-я]*|стоимост|сколько стоит|тариф|расценк/iu,value('Сумма в источнике',amount || quote));
+    }
+    if(requestData.test(quote) && data.test(quote) && calc.test(quote+' '+context)) {
+      add('Данные для расчёта',/прислать|отправить|что нужно|для расч[её]та|исходные данные/iu,value('В запросе исходных данных названо',inText(data,quote)));
+    }
+    if(methodPrice.test(quote) && (moneyLabel.test(quote+' '+context) || calc.test(context)) && /после|при\s|по\s|из\s|от\s|с уч[её]том|на основани/iu.test(quote)) {
+      add('Порядок расчёта стоимости',/рассчит|расч[её]т|зависит|складывается|определя|формир/iu,value('В тексте указано условие расчёта',quote));
+    }
+    const range=inText(date,quote);
+    if(range || cell && numeric.test(quote) && /срок|гаранти|длительность|время|год[а-я]*|дн[яеи]|дней|час[а-я]*/iu.test(binding)) {
+      add('Сроки и расписание',timing,value('В источнике указан период или время',range || quote));
+    }
+    if(address.test(quote) || localWorkshop.test(quote) && /(?:в|по адресу) [А-ЯЁ][а-яё]{2,}/u.test(quote)) {
+      add('Местоположение',/где|адрес|(?:в|во)\s+[А-ЯЁ][а-яё]/u,value('Фрагмент указывает место',quote));
+    }
+    if(comparison.test(quote)) add('Сравнение',/сравн|отлич|разниц|чем лучше/iu,value('Сопоставление в тексте',inText(comparison,quote)));
+    if(purpose.test(quote)) add('Применение',/назначен|для чего|зачем|примен|использ/iu,value('Назначение описано в формулировке',quote));
+    if(docs.test(quote) && /документ|справк|пакет|предъяв|предостав|необходим|нужен/iu.test(quote+' '+context)) add('Документы',/документ|справк|бумаг/iu,value('Указан документ',inText(docs,quote)));
+    const markers=[...quote.matchAll(new RegExp(dimensions.source,'giu'))];
+    const requestedMarker=markers.find(m=>query.toLowerCase().includes(m[0].toLowerCase().slice(0,4)));
+    const feature=inText(dimensions,binding) || requestedMarker?.[0] || markers[0]?.[0];
+    if(feature && (unit.test(quote) || /\d/u.test(quote) && (cell || dimensions.test(quote)))) {
+      let reason='В тексте назван параметр «'+feature+'».';
+      if(cell) reason='Для параметра «'+sample(binding)+'» указано «'+sample(quote)+'».';
+      else {
+        const marker=requestedMarker || markers[0];
+        if(marker) {
+          const next=markers[markers.indexOf(marker)+1];
+          const piece=quote.slice(marker.index,next?.index).split(/[;\n]/u,1)[0].replace(/[,\s]+$/u,'');
+          if(unit.test(piece) && piece.length<=100) reason=value('В источнике указана характеристика',piece);
+        }
+      }
+      add('Характеристики',dimensions,reason);
+    }
+    if(material.test(quote) || cell && /материал|сырье|состав/iu.test(binding) && !dimensions.test(binding) && /[а-яa-z]/iu.test(quote)) {
+      add('Материалы и состав',/материал|из чего|состав|бронз|сталь|стальн|алюмин|чугун|латун|нержав|деревян|пластик/iu,value('В источнике назван материал',inText(material,quote) || quote));
+    }
+    if(production.test(quote) || cell && /услуг|работ[ыа]/iu.test(context) && amount) {
+      add('Услуга',/изготов|производств|выточ|обработ|ремонт|монтаж|установк|заказ|проектир|услуг/iu,value('Фрагмент описывает выполняемую работу',quote));
+    }
+    if(directions.test(quote)) add('Инструкция',/как |порядок|инструкц|оформ|шаг|этап/iu,value('В тексте названо действие',inText(directions,quote)));
+    if(definition.test(quote)) add('Определение',/что такое|определени|что значит|что означает/iu,value('В источнике дано определение',quote));
+    if(typed.length) {
+      const {contentType,reason}=typed.find(x=>x.intent) || typed[0];
+      return {contentType,reason};
+    }
+    if(cell) return {contentType:'Табличные данные',reason:'В таблице «'+sample(binding)+'» указано «'+sample(quote)+'».'};
+    if(field.test(quote)) return {contentType:'Характеристики',reason:value('Текст указывает значение поля',quote.split(':',1)[0])};
+    return {contentType:'Ответ по теме',reason:chunk.heading ? 'Цитата находится в разделе «'+sample(chunk.heading)+'».' : 'Ответ привязан к исходному фрагменту страницы.'};
+  }
+  function verifiedEvidence(query,result,byId) {
+    const evidence=[],seen=new Set();
+    let invalid=false;
+    for(const hit of result.evidence || []) {
+      const chunk=byId.get(hit.chunkId);
+      if(!chunk || typeof hit.quote!=='string' || !hit.quote.trim() || !chunk.text.includes(hit.quote)) {invalid=true;continue;}
+      const raw=hit.binding || '';
+      const binding=raw && raw.split(' · ').every(s=>chunk.text.includes(s)) ? raw : '';
+      const k=JSON.stringify([hit.chunkId,hit.quote,binding]);
+      if(seen.has(k)) continue;
+      seen.add(k);
+      const role=classify(query,chunk,hit.quote,binding);
+      const score=Number.isFinite(hit.score) && hit.score>=0 && hit.score<=1 ? hit.score : null;
+      evidence.push({chunkId:hit.chunkId,quote:hit.quote,score,binding,...role});
+    }
+    return {evidence,invalid};
+  }
+  function compile(report,trafficData={}) {
+    const inputPages=report.pages || [],warnings=new Set(trafficData.warnings || []);
+    const pageIds=new Set(inputPages.map(p=>p.id));
+    const metrics=new Map(),conflicts=new Set(), missingTrafficQueries=new Set();
+    const pair=(pageId,query)=>JSON.stringify([pageId,query]);
+    for(const r of trafficData.rows || []) {
+      if(!pageIds.has(r.pageId) || typeof r.query!=='string' || !r.query.trim() || !Number.isSafeInteger(r.clicks) || r.clicks<0) {
+        warnings.add('Пропущены строки кликов с неизвестной страницей или некорректными данными.'); continue;
+      }
+      const key=pair(r.pageId,r.query.trim());
+      if(conflicts.has(key)) continue;
+      if(metrics.has(key) && metrics.get(key)!==r.clicks) {
+        metrics.delete(key);conflicts.add(key);warnings.add('Для одной страницы и запроса указаны разные числа кликов. Значение пропущено.'); continue;
+      }
+      metrics.set(key,r.clicks);
+      missingTrafficQueries.add(r.query.trim());
+    }
+    const pageResults=inputPages.map(p=>({
+      summary:{pageId:p.id,full:0,partial:0,missing:0,drivers:[]},
+      chunks:new Map((p.chunks || []).map(c=>[c.id,c])),groups:new Map()
+    }));
+    const rows=[],known=new Set();
+    const records=[...(report.records || [])];
+    for(const record of records) missingTrafficQueries.delete(record.query);
+    for(const query of missingTrafficQueries) {
+      records.push({query,origin:'Из данных о кликах',results:[]});
+      warnings.add('Часть запросов из данных о кликах отсутствует в результатах разбора. Проверьте их покрытие отдельно.');
+    }
+    for(const record of records) {
+      const query=record.query;
+      if(!query || known.has(query)) continue;
+      known.add(query);
+      const results=new Map((record.results || []).map(r=>[r.pageId,r]));
+      const cells=pageResults.map(({summary,chunks,groups})=>{
+        const pageId=summary.pageId, result=results.get(pageId);
+        let status=['full','partial'].includes(result?.status)?result.status:'missing';
+        let note=result?.note || '';
+        if(!result) note='Для этой страницы нет результата разбора запроса.';
+        const {evidence,invalid}=status==='missing'?{evidence:[],invalid:false}:verifiedEvidence(query,result,chunks);
+        if(status!=='missing' && !evidence.length) {
+          status='missing';note='В исходных чанках не найдена цитата для подтверждения.';
+          warnings.add('Часть подтверждений снята после сверки цитат с текстом страниц.');
+        } else if(invalid) {
+          status='partial';
+          note=[note,'Часть исходных цитат не удалось сверить.'].filter(Boolean).join(' ');
+          warnings.add('Часть подтверждений снята после сверки цитат с текстом страниц.');
+        }
+        const clicks=metrics.get(pair(pageId,query)) ?? null;
+        summary[status]++;
+        const roles=new Map();
+        for(const item of evidence) {
+          if(!roles.has(item.contentType)) roles.set(item.contentType,[]);
+          roles.get(item.contentType).push(item);
+        }
+        for(const [contentType,hits] of roles) {
+          if(!groups.has(contentType)) {
+            const group={contentType,items:[]}; groups.set(contentType,group);summary.drivers.push(group);
+          }
+          groups.get(contentType).items.push({query,status,clicks,evidence:hits});
+        }
+        return {pageId,status,note,clicks,evidence};
+      });
+      rows.push({query,origin:record.origin || '',cells});
+    }
+    return {rows,pages:pageResults.map(p=>p.summary),warnings:[...warnings]};
+  }
+  globalThis.CompetitorComparison={compile};
+})();
+
+</script>
+<script>
+(() => {
+  'use strict';
   const norm = s => String(s ?? '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/gu, ' ').trim();
   const plainKey = s => norm(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const unique = xs => [...new Set(xs)];
@@ -1349,7 +1708,9 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     const groups=new Map();
     for (const fact of candidates) {
       const direct=exact===fact.exact;
-      if (!direct && (!required.includes(fact.key) || !needs.every(t=>fact.scopeTerms.has(t)))) continue;
+      // Identical wording may refer to a section title, a definition or a literal field.
+      if (required.length && !required.includes(fact.key)) continue;
+      if (!direct && !needs.every(t=>fact.scopeTerms.has(t))) continue;
       if (!direct && entry.codes.length && !entry.codes.every(c=>fact.codes.includes(c))) continue;
       const group=fact.group;
       if (!groups.has(group)) groups.set(group,[]);
@@ -1372,7 +1733,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     const note=status==='partial'?'Подтверждено: '+met.map(k=>labels[k]||k).join(', ')+'. Требует подтверждения: '+required.filter(k=>!met.includes(k)).map(k=>labels[k]||k).join(', ')+'.':'';
     return {status,evidence,note};
   }
-  function run(sources,custom,topic='',mode='list') {
+  function run(sources,custom,topic='',mode='list',trafficText='') {
     const customInput = parseQueryInput(custom,mode);
     if (customInput.blocked) throw new Error(customInput.warnings[0]);
     const pages=sources.filter(s=>s.text?.trim()).map(s=>{
@@ -1381,21 +1742,29 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     });
     const index=makeIndex(pages);
     const prepared=pages.map(p=>prepare(p,index));
+    const traffic=CompetitorTraffic.parse(trafficText,pages);
     const all=new Map(), fields=new Map();
     for (const p of prepared) for (const f of p.facts) {
       if (f.fieldLabel && f.key.startsWith('field:')) fields.set(f.key,CompetitorAnalyzer.fieldTerms(f.fieldLabel));
     }
+    function entryFor(q,keys) {
+      const intrinsic=queryKeys(q);
+      const detected=keys || intrinsic.slice();
+      const suffix=q.match(/\s[—–]\s+(.+?)$/u);
+      const namesSpecificField=suffix && fields.has(CompetitorAnalyzer.fieldKey(suffix[1]));
+      // Choose the resolver from the actual request before looking up labels discovered on competitors.
+      const service=CompetitorServices.handles(q) &&
+        intrinsic.every(k=>['method','documents','price'].includes(k)) && !namesSpecificField;
+      if (!service && !keys) {
+        const tokens=new Set(CompetitorAnalyzer.fieldTerms(q));
+        for (const [key,words] of fields) if (words.length && words.every(w=>tokens.has(w))) detected.push(key);
+      }
+      return {query:q,origins:new Set(),keys:unique(detected),service};
+    }
     function remember(q,origin,keys) {
       if (!q || !plainKey(q)) return;
       const k=plainKey(q);
-      if (!all.has(k)) {
-        const detected=keys||queryKeys(q);
-        if (!keys) {
-          const tokens=new Set(CompetitorAnalyzer.fieldTerms(q));
-          for (const [key,words] of fields) if (words.length && words.every(w=>tokens.has(w))) detected.push(key);
-        }
-        all.set(k,{query:q,origins:new Set(),keys:unique(detected)});
-      }
+      if (!all.has(k)) all.set(k,entryFor(q,keys));
       all.get(k).origins.add(origin);
     }
     for (const q of customInput.queries) remember(q,'Свой запрос');
@@ -1412,9 +1781,14 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
       }
       for (const f of p.analysis.fluff) fluff.push({...f,pageId:pages[i].id});
     });
-    const records=[...all.values()].map(e=>{
-      const service=e.keys.every(k=>['question','section','method','documents','price'].includes(k)) && CompetitorServices.handles(e.query);
-      const entry={...e,service,codes:productCodes(e.query),scope:scopes(e.query,e.keys),vector:index.vector(terms(e.query))};
+    // Keep distinct observed search terms separate, even if inference uses looser text normalization.
+    const entriesByText=new Map([...all.values()].map(e=>[e.query,e]));
+    for (const row of traffic.rows) {
+      if (!entriesByText.has(row.query)) entriesByText.set(row.query,entryFor(row.query));
+      entriesByText.get(row.query).origins.add('Из статистики');
+    }
+    const records=[...entriesByText.values()].map(e=>{
+      const entry={...e,codes:productCodes(e.query),scope:scopes(e.query,e.keys),vector:index.vector(terms(e.query))};
       return {query:e.query,origin:[...e.origins].join(' · '),results:prepared.map((p,i)=>({pageId:pages[i].id,...resolve(e.query,p,entry,index)}))};
     });
     prepared.forEach((p,i)=>{
@@ -1423,7 +1797,9 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
         review.push({...f,pageId:pages[i].id});
       }
     });
-    return {pages,records,fluff,review,topic};
+    const report={pages,records,fluff,review,topic};
+    report.competition=CompetitorComparison.compile(report,traffic);
+    return report;
   }
   globalThis.AnswerMap={run,parseQueryInput};
 })();
@@ -1452,9 +1828,11 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
   let sources = [newSource()];
   let currentId = sources[0].id;
   let report = null;
+  let hasImportedClicks = false;
   let pageIndex = new Map();
   let chunkIndex = new Map();
   let activeView = 'answers';
+  let competitionScope = 'own';
   let limit = batchSize;
   let revision = 0;
   let analyzing = false;
@@ -1576,6 +1954,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     renderQueryList();
   };
   byId('target-topic').oninput = invalidate;
+  byId('traffic-data').oninput = invalidate;
   byId('add-source').onclick = () => {
     const source = newSource();
     invalidate();
@@ -1643,12 +2022,13 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
   ];
   byId('example').onclick = () => {
     const hasDraft = sources.some(source => source.text.trim() || source.url.trim() || source.name.trim())
-      || byId('target-topic').value.trim() || byId('queries').value.trim();
+      || byId('target-topic').value.trim() || byId('queries').value.trim() || byId('traffic-data').value.trim();
     if (hasDraft && !window.confirm('Заменить введённые страницы и запросы учебным примером?')) return;
     invalidate();
     sources = examplePages.map(example => Object.assign(newSource(), example));
     currentId = sources[0].id;
     byId('target-topic').value = 'Кабельный лоток ЛП-100 и его доставка';
+    byId('traffic-data').value = '';
     byId('queries').value = 'Какая ширина и высота лотка ЛП-100? Сколько стоит доставка в Москву? Сколько стоит доставка в Тулу?';
     byId('query-mode').value = 'list';
     beforeSuggestedSplit = null;
@@ -1673,21 +2053,31 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     const chunk = chunkAt(pageId, chunkId);
     if (chunk) {
       const detail = el('details');
-      detail.append(el('summary', '', 'Исходный чанк · ' + locationText(chunk)));
+      const form = chunk.kind === 'table' ? 'таблица' : chunk.kind === 'list' ? 'список'
+        : chunk.heading?.endsWith('?') ? 'раздел с вопросом' : '';
+      detail.append(el('summary', '', ['Исходный чанк', form, locationText(chunk)].filter(Boolean).join(' · ')));
       detail.append(el('p', 'chunk-text', chunk.text));
       if (Number.isFinite(score)) detail.append(el('small', 'card-meta', 'Лексический косинус TF-IDF · ' + score.toLocaleString('ru-RU', {maximumFractionDigits: 3})));
       box.append(detail);
     }
     return box;
   }
+  function sourceCaption(page) {
+    const name = page?.name || 'Источник';
+    const url = safeUrl(page?.url);
+    if (url && /^(?:страница\s*|источник\s*|№\s*)?\d+$/iu.test(name.trim())) return name + ' · ' + new URL(url).hostname;
+    return name;
+  }
   function pageRef(page) {
     const href = safeUrl(page?.url);
-    if (!href) return el('strong', '', page?.name || 'Источник');
-    const a = el('a', '', page.name);
-    a.href = href;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    return a;
+    const link = el(href ? 'a' : 'strong', '', sourceCaption(page));
+    if (href) {
+      link.href = href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    }
+    link.title = [page?.title, href].filter(Boolean).join(' · ');
+    return link;
   }
   function decisionSelect(record) {
     const label = el('label', 'decision', 'Для своей страницы');
@@ -1734,6 +2124,163 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     return card;
   }
 
+  const trafficExplanation = 'Клики относятся к паре «страница и запрос» за период вашей выгрузки. Роль конкретного фрагмента в переходе остаётся предположением.';
+  const clickText = value => Number.isFinite(value) ? 'Клики по выгрузке · ' + value.toLocaleString('ru-RU') : 'Нет данных о кликах';
+  function contentEvidence(container, pageId, evidence) {
+    for (const item of evidence) {
+      const block = evidenceBlock(pageId, item.chunkId, item.quote, item.score, item.binding);
+      if (item.contentType) container.append(el('strong', 'card-meta', item.contentType));
+      if (item.reason) container.append(el('p', '', item.reason));
+      container.append(block);
+    }
+  }
+  function comparisonCell(row, cell) {
+    const td = el('td');
+    const detail = el('details');
+    const heading = el('summary', 'badge ' + cell.status, statusText[cell.status]);
+    heading.setAttribute('aria-label', [row.query, sourceCaption(pageIndex.get(cell.pageId)), statusText[cell.status]].join(' · '));
+    detail.append(heading);
+    detail.ontoggle = () => {
+      if (!detail.open || detail.children.length > 1) return;
+      const content = el('div', 'cell-content');
+      content.append(pageRef(pageIndex.get(cell.pageId)));
+      if (cell.note) content.append(el('p', 'card-meta', cell.note));
+      if (cell.status === 'missing') content.append(el('p', 'card-meta', 'В переданном тексте подтверждающая цитата не найдена.'));
+      else contentEvidence(content, cell.pageId, cell.evidence);
+      detail.append(content);
+    };
+    td.append(detail);
+    if (hasImportedClicks) td.append(el('p', 'clicks-note', clickText(cell.clicks)));
+    return td;
+  }
+  function comparisonTable(rows, profiles) {
+    const frame = el('div', 'compare-scroll');
+    frame.tabIndex = 0;
+    frame.setAttribute('role', 'region');
+    frame.setAttribute('aria-label', 'Сравнение источников по запросам');
+    const table = el('table', 'compare-table');
+    const header = el('tr');
+    const first = el('th', '', 'Запрос'); first.scope = 'col'; header.append(first);
+    for (const profile of profiles) {
+      const th = el('th'); th.scope = 'col'; th.append(pageRef(pageIndex.get(profile.pageId))); header.append(th);
+    }
+    const head = el('thead'); head.append(header); table.append(head);
+    const body = el('tbody');
+    const selected = new Set(profiles.map(profile => profile.pageId));
+    for (const row of rows.slice(0, limit)) {
+      const tr = el('tr');
+      const th = el('th'); th.scope = 'row';
+      th.append(el('span', '', row.query), el('div', 'card-meta', originText(row.origin)));
+      tr.append(th);
+      for (const cell of row.cells) if (selected.has(cell.pageId)) tr.append(comparisonCell(row, cell));
+      body.append(tr);
+    }
+    table.append(body); frame.append(table);
+    return frame;
+  }
+  function driverGroup(pageId, driver, items) {
+    const detail = el('details', 'profile-topics');
+    detail.append(el('summary', '', driver.contentType + ' · ' + items.length));
+    let rendered = 0;
+    const load = () => {
+      const end = Math.min(items.length, rendered + 8);
+      for (const item of items.slice(rendered, end)) {
+        const section = el('div', 'profile-topic');
+        section.append(el('h4', '', item.query), el('p', 'card-meta', statusText[item.status]));
+        for (const entry of item.evidence) {
+          if (entry.reason) section.append(el('p', '', entry.reason));
+          section.append(evidenceBlock(pageId, entry.chunkId, entry.quote, entry.score, entry.binding));
+        }
+        if (hasImportedClicks) section.append(el('p', 'clicks-note', clickText(item.clicks)));
+        detail.append(section);
+      }
+      rendered = end;
+      if (rendered < items.length) {
+        const more = el('button', 'btn', 'Ещё примеры · ' + Math.min(8, items.length - rendered));
+        more.type = 'button';
+        more.onclick = () => { more.remove(); load(); };
+        detail.append(more);
+      }
+    };
+    detail.ontoggle = () => { if (detail.open && !rendered) load(); };
+    return detail;
+  }
+  function topClickQueries(pageId, rows) {
+    const hits = new Map();
+    for (const row of rows) {
+      const cell = row.cells.find(item => item.pageId === pageId);
+      if (cell && Number.isFinite(cell.clicks) && cell.clicks > 0 && !hits.has(row.query)) {
+        const types = [...new Set(cell.evidence.map(entry => entry.contentType).filter(Boolean))];
+        hits.set(row.query, {query: row.query, clicks: cell.clicks, role: types.join(', ') || 'Подтверждающий фрагмент не найден'});
+      }
+    }
+    return [...hits.values()].sort((a, b) => b.clicks - a.clicks).slice(0, 3);
+  }
+  function competitorProfile(profile, rows, allowed) {
+    const card = el('article', 'result-card');
+    const page = pageIndex.get(profile.pageId);
+    const h = el('h3'); h.append(pageRef(page)); card.append(h);
+    const counts = {full: 0, partial: 0, missing: 0};
+    for (const row of rows) {
+      const cell = row.cells.find(item => item.pageId === page.id);
+      if (cell) counts[cell.status]++;
+    }
+    card.append(el('p', 'card-meta', 'Полных ответов · ' + counts.full + '   /   Частичных · ' + counts.partial + '   /   Без подтверждения · ' + counts.missing));
+    const top = topClickQueries(page.id, rows);
+    if (top.length) {
+      card.append(el('strong', '', 'Запросы с наибольшим числом кликов по выгрузке'));
+      const ranking = el('ol', 'click-ranking');
+      for (const item of top) ranking.append(el('li', '', item.query + ' — ' + clickText(item.clicks) + '. ' + item.role + '.'));
+      card.append(ranking);
+    }
+    const groups = profile.drivers.map(driver => {
+      const items = driver.items.filter(item => allowed.has(item.query));
+      return {driver, items, count: new Set(items.map(item => item.query)).size};
+    }).filter(group => group.count).sort((a, b) => b.count - a.count);
+    for (const {driver, items} of groups) {
+      card.append(driverGroup(page.id, driver, items));
+    }
+    if (!groups.length) card.append(el('p', 'card-meta', 'По выбранным запросам подтверждающих фрагментов не найдено.'));
+    return card;
+  }
+  function renderCompetition(list, profiles) {
+    const rows = report.competition.rows;
+    const own = rows.filter(row => row.origin.includes('Свой запрос'));
+    const pageIds = new Set(profiles.map(p => p.pageId));
+    const measured = rows.filter(row => row.cells.some(cell => pageIds.has(cell.pageId) && Number.isFinite(cell.clicks)));
+    const scope = competitionScope === 'own' && !own.length ? 'all' : competitionScope;
+    const selected = scope === 'measured' ? measured : scope === 'own' ? own : rows;
+    const tools = el('div', 'competition-tools');
+    tools.append(el('h3', '', 'Сравнение по запросам'));
+    if (own.length && own.length < rows.length || measured.length || scope === 'measured') {
+      const label = el('label', 'filter', 'Запросы сравнения');
+      const wrap = el('span', 'select-wrap');
+      const select = el('select');
+      if (own.length) select.add(new Option('Только свои · ' + own.length, 'own'));
+      select.add(new Option('Все запросы · ' + rows.length, 'all'));
+      if (measured.length || scope === 'measured') select.add(new Option('С данными о кликах · ' + measured.length, 'measured'));
+      select.value = scope;
+      select.onchange = () => { competitionScope = select.value; limit = batchSize; renderResults(); };
+      wrap.append(select); label.append(wrap); tools.append(label);
+    }
+    list.append(tools);
+    if (hasImportedClicks) list.append(el('p', 'traffic-label', trafficExplanation));
+    if (!selected.length) {
+      const message = scope === 'measured' ? 'Для выбранных страниц в выгрузке нет данных о кликах.' : 'Пока нет запросов для сравнения. Введите свои запросы или добавьте исходный текст.';
+      list.append(el('p', 'empty', message));
+      return;
+    }
+    list.append(el('p', 'card-meta', 'Раскройте статус, чтобы увидеть источник и основание оценки.'), comparisonTable(selected, profiles));
+    if (selected.length > limit) {
+      const more = el('button', 'btn', 'Следующие запросы · ' + Math.min(batchSize, selected.length - limit));
+      more.type = 'button';
+      more.onclick = () => { limit += batchSize; renderResults(); };
+      list.append(more);
+    }
+    const allowed = new Set(selected.map(row => row.query));
+    list.append(el('h3', 'profile-title', 'Какие фрагменты отвечают на запросы'));
+    for (const profile of profiles) list.append(competitorProfile(profile, selected, allowed));
+  }
   const emptyMessage = {
     answers: 'Не удалось выделить конкретные запросы. Добавьте свои запросы для проверки или уточните исходный текст.',
     fluff: 'Явных общих или рекламных фраз не найдено.',
@@ -1745,7 +2292,8 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     const visible = {
       answers: report.records.filter(record => !filter || record.results.some(result => result.pageId === filter)),
       fluff: report.fluff.filter(item => !filter || item.pageId === filter),
-      review: report.review.filter(item => !filter || item.pageId === filter)
+      review: report.review.filter(item => !filter || item.pageId === filter),
+      competition: report.competition.pages.filter(profile => !filter || profile.pageId === filter)
     };
     for (const button of viewButtons) {
       const key = button.dataset.view;
@@ -1755,6 +2303,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     const list = byId('result-list');
     list.replaceChildren();
     const rows = visible[activeView];
+    if (activeView === 'competition') { renderCompetition(list, rows); return; }
     if (!rows.length) list.append(el('p', 'empty', emptyMessage[activeView]));
     for (const row of rows.slice(0, limit)) {
       list.append(activeView === 'answers' ? answerCard(row, filter) : passageCard(row, activeView === 'fluff'));
@@ -1779,20 +2328,22 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
   }
   function present(parsed) {
     report = parsed;
+    hasImportedClicks = report.competition.rows.some(row => row.cells.some(cell => Number.isFinite(cell.clicks)));
     pageIndex = new Map(report.pages.map(page => [page.id, page]));
     chunkIndex = new Map(report.pages.map(page => [page.id, new Map(page.chunks.map(chunk => [chunk.id, chunk]))]));
     const filter = byId('result-source');
     filter.replaceChildren(new Option('Все страницы', ''));
-    for (const page of report.pages) filter.add(new Option(page.name, page.id));
+    for (const page of report.pages) filter.add(new Option(sourceCaption(page), page.id));
     const count = report.pages.reduce((sum, page) => sum + page.chunks.length, 0);
     const summary = ['Страниц · ' + report.pages.length, 'Чанков · ' + count, queryCounts(report)];
     if (report.topic) summary.push('Тема своей страницы · ' + report.topic);
     byId('report-summary').textContent = summary.join('   /   ');
-    const warnings = report.pages.flatMap(page => (page.warnings || []).map(warning => page.name + ' — ' + warning));
-    note(warnings.length ? 'Разбор готов. Замечания по исходным страницам приведены в отчёте.' : 'Разбор готов.');
+    const warnings = report.pages.flatMap(page => (page.warnings || []).map(warning => page.name + ' — ' + warning)).concat(report.competition.warnings);
+    note(warnings.length ? 'Разбор готов. Замечания по исходным данным приведены в отчёте.' : 'Разбор готов.');
     byId('report-warnings').textContent = warnings.join('\n');
     byId('report-warnings').hidden = warnings.length === 0;
     activeView = 'answers';
+    competitionScope = 'own';
     limit = batchSize;
     renderResults();
     byId('report').hidden = false;
@@ -1817,13 +2368,14 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     const custom = byId('queries').value;
     const mode = byId('query-mode').value;
     const topic = byId('target-topic').value.trim();
+    const traffic = byId('traffic-data').value;
     analyzing = true;
     byId('analyze').disabled = true;
     note('Разбираю страницы…');
     await new Promise(resolve => setTimeout(resolve, 15));
     try {
       if (token !== revision) { note('Данные изменились. Запустите разбор снова.'); return; }
-      const parsed = globalThis.AnswerMap.run(snapshot, custom, topic, mode);
+      const parsed = globalThis.AnswerMap.run(snapshot, custom, topic, mode, traffic);
       present(parsed);
     } catch (error) {
       note('Разбор не выполнен. ' + (error?.message || String(error)));
@@ -1843,6 +2395,45 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
   }
   const oneLine = value => markdownText(value).replace(/\s+/g, ' ').trim();
   const quoteLines = value => markdownText(value).split(/\r?\n/).map(line => '> ' + line).join('\n');
+  function competitionMarkdown(lines) {
+    const {pages, rows, warnings} = report.competition;
+    lines.push('## Конкуренты', '');
+    if (hasImportedClicks) lines.push(trafficExplanation, '');
+    for (const warning of warnings) lines.push(oneLine(warning), '');
+    if (!rows.length) { lines.push('Запросов для сравнения нет.', ''); return; }
+    const tableRow = values => '| ' + values.join(' | ') + ' |';
+    lines.push('### Сравнение по всем запросам', '',
+      tableRow(['Запрос', ...pages.map(profile => oneLine(sourceCaption(pageIndex.get(profile.pageId))))]),
+      tableRow(Array(pages.length + 1).fill('---')));
+    for (const row of rows) {
+      lines.push(tableRow([oneLine(row.query), ...row.cells.map(cell => hasImportedClicks ? statusText[cell.status] + '. ' + clickText(cell.clicks) : statusText[cell.status])]));
+    }
+    lines.push('', '### Какие фрагменты отвечают на запросы', '');
+    for (const profile of pages) {
+      const page = pageIndex.get(profile.pageId);
+      lines.push('#### ' + oneLine(sourceCaption(page)), '', 'Полных ответов · ' + profile.full + ' / Частичных · ' + profile.partial + ' / Без подтверждения · ' + profile.missing, '');
+      const top = topClickQueries(page.id, rows);
+      if (top.length) {
+        lines.push('Запросы с наибольшим числом кликов по выгрузке', '');
+        for (const item of top) lines.push('- ' + oneLine(item.query) + ' — ' + clickText(item.clicks) + '. ' + oneLine(item.role) + '.');
+        lines.push('');
+      }
+      if (!profile.drivers.length) lines.push('Подтверждающих фрагментов не найдено.', '');
+      for (const driver of profile.drivers) {
+        lines.push('##### ' + oneLine(driver.contentType), '');
+        for (const item of driver.items) {
+          lines.push('**' + oneLine(item.query) + '** — ' + statusText[item.status], '');
+          for (const entry of item.evidence) {
+            const chunk = chunkAt(page.id, entry.chunkId);
+            if (entry.reason) lines.push(oneLine(entry.reason), '');
+            lines.push('Чанк · ' + oneLine(locationText(chunk)), '');
+            if (entry.binding) lines.push(oneLine(entry.binding), '');
+            lines.push(quoteLines(entry.quote), '');
+          }
+        }
+      }
+    }
+  }
   function reportMarkdown() {
     const lines = ['# Карта ответов', ''];
     if (report.topic) lines.push('Тема своей страницы · ' + oneLine(report.topic), '');
@@ -1850,7 +2441,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     lines.push('## Источники', '');
     for (const page of report.pages) {
       const url = safeUrl(page.url);
-      const label = oneLine(page.name);
+      const label = oneLine(sourceCaption(page));
       lines.push('- ' + (url ? '[' + label + '](<' + url.replace(/>/g, '%3E') + '>)' : label) + ' · ' + page.chunks.length + ' чанков');
       for (const warning of page.warnings || []) lines.push('  - ' + oneLine(warning));
     }
@@ -1861,7 +2452,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
       if (report.topic) lines.push('Для своей страницы · ' + (decisions.get(record.query) || 'Решение не выбрано'), '');
       for (const result of record.results) {
         const page = pageIndex.get(result.pageId);
-        lines.push('**' + oneLine(page.name) + '** — ' + statusText[result.status], '');
+        lines.push('**' + oneLine(sourceCaption(page)) + '** — ' + statusText[result.status], '');
         if (result.note) lines.push(oneLine(result.note), '');
         for (const entry of result.evidence) {
           const chunk = chunkAt(page.id, entry.chunkId);
@@ -1877,13 +2468,14 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
       if (!report[key].length) lines.push(emptyMessage[key], '');
       for (const item of report[key]) {
         const chunk = chunkAt(item.pageId, item.chunkId);
-        lines.push('**' + oneLine(pageIndex.get(item.pageId).name) + '** · ' + oneLine(locationText(chunk)), '', oneLine(item.reason), '');
+        lines.push('**' + oneLine(sourceCaption(pageIndex.get(item.pageId))) + '** · ' + oneLine(locationText(chunk)), '', oneLine(item.reason), '');
         if (item.evidence || chunk?.text) lines.push(quoteLines(item.evidence || chunk.text), '');
       }
     }
+    competitionMarkdown(lines);
     lines.push('## Исходные чанки', '');
     for (const page of report.pages) {
-      lines.push('### ' + oneLine(page.name), '');
+      lines.push('### ' + oneLine(sourceCaption(page)), '');
       for (const chunk of page.chunks) lines.push('**' + oneLine(locationText(chunk)) + '**', '', quoteLines(chunk.text), '');
     }
     return lines.join('\n');
