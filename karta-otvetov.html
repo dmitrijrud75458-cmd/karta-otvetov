@@ -1146,7 +1146,8 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
 <script>
 (() => {
   'use strict';
-  const norm = text => String(text || '').toLowerCase().replace(/ё/g,'е').replace(/[‑−–]/gu,'-');
+  const foldSpelling = text => text.replace(/[Ёё]/gu,'е').replace(/[‑−–]/gu,'-');
+  const norm = text => foldSpelling(String(text || '').toLowerCase());
   const lexical = text => norm(text).match(/\d+(?:[.,]\d+)?|[a-zа-я]+/gu) || [];
   const service = [
     {key:'make', name:/изготов|производств|производит|производим|вытачив|выточ|выпуск|точени/iu, verb:/(?:изготавл|изготовл|вытачива)[а-я]*(?:ем|ют|ет|ются|ется)|изготовим|изготовят|производ(?:им|ится|ятся|ит|ят)(?![а-я])|выпуска(?:ем|ет|ют|ется|ются)|точим|точат|выточим|произведем/iu},
@@ -1512,11 +1513,15 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
       if(header && header.length<=120 && service.some(r=>r.name.test(header))) queries.push(header);
       if(!c.pieces) {
         if(c.pricedService) queries.push(c.quote.split('\t')[0]);
-        const action=service.find(r=>r.verb.test(c.raw));
-        if(action) {
-          const m=c.quote.match(action.verb);
+        // These patterns ignore case. Fold spelling without changing offsets
+        // so the extracted text keeps the original wording and punctuation.
+        const spelling=foldSpelling(c.quote);
+        for(const action of service) {
+          const m=action.verb.exec(spelling);
+          if(!m) continue;
           const tail=c.quote.slice(m.index+m[0].length).split(/[,;:.!?]/u)[0].trim();
           if(tail && !/^(?:их|на|в|эти|это|только|для|от|по|с|из|до)(?:\s|$)/iu.test(tail) && tail.length<=105 && lexical(tail).some(w=>w.length>=4)) queries.push(infinitive[action.key]+' '+tail);
+          break;
         }
         if(requirements.test(c.raw) && item.test(c.raw) && calcIntent.test(c.raw+' '+c.heading)) queries.push('Что прислать для расчёта?');
       }
@@ -5921,9 +5926,19 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
     return task.finish('local');
   }
   async function embedTask(task,{onProgress,signal}) {
-    const model=await CompetitorEmbeddingSearch.create({onProgress,signal});
     const texts=task.prepared.map(p=>p.grounding.passages.map(s=>[s.heading,s.quote].filter(Boolean).join('\n')));
-    const vectors=await model.encode(task.records.map(row=>row.query),texts.flat(),{onProgress,signal});
+    const queries=task.records.map(row=>row.query);
+    const passages=texts.flat();
+    let vectors;
+    try {
+      const model=await CompetitorEmbeddingSearch.create({onProgress,signal});
+      vectors=await model.encode(queries,passages,{onProgress,signal});
+    } catch (cause) {
+      if (signal?.aborted || cause?.name==='AbortError') throw cause;
+      const error=new Error(cause?.message || String(cause),{cause});
+      error.name='EmbeddingError';
+      throw error;
+    }
     let offset=0;
     const pageVectors=texts.map(page=>{
       const result=vectors.passages.slice(offset,offset+page.length);
@@ -6646,7 +6661,7 @@ select { appearance: none; max-width: min(100%, 21rem); padding-right: 2.4rem; b
       else note(token!==revision?'Данные изменились. Запустите разбор снова.':'Разбор остановлен.');
     } catch (error) {
       if (signal?.aborted) note(token!==revision?'Данные изменились. Запустите разбор снова.':'Разбор остановлен.');
-      else note('Разбор не выполнен. '+(error?.message || String(error))+(semantic?' Для локального разбора снимите флажок E5.':''));
+      else note('Разбор не выполнен. '+(error?.message || String(error))+(error?.name==='EmbeddingError'?' Для локального разбора снимите флажок E5.':''));
     } finally {
       analysisJob=null;
       byId('cancel-analysis').hidden=true;
